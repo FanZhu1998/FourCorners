@@ -19,7 +19,7 @@ sh tools/remake.sh clouds trains   # or only some of the steps
 | `cars` | The trail wagon, the camper, the sedan and a camping trailer | `blender/wagon.py`, `camper.py`, `sedan.py`, `trailer.py` | `models/*.json` |
 | `inside` | What the driver sees in each car | `blender/inside.py`, `in_*.py` | `models/*-in.json` |
 | `trains` | The painted sides of every carriage and freight car, then the three trains | `trains/`, `blender/trains.py` | `tex/trains*`, `models/steam`, `liner`, `freight` |
-| `stills` | Pictures of the start screen, taken from the running game | `stills/` | `img/*` |
+| `stills` | Pictures taken from the running game: the start screen in each state, and the one that shows when the link is shared | `stills/` | `img/*` |
 
 `blender/kit.py` holds the building blocks that all the models share: panels with round edges, tubes, turned shapes, baked shade and the file format the game reads.
 

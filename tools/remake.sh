@@ -74,8 +74,8 @@ trains() { # tex/trains*.webp, then models/steam.json, liner.json, freight.json
   $PY tools/trains/paint.py # uses the fonts Bitter, Montserrat and Liberation Sans, if they are installed
   for train in steam liner freight; do $BLENDER tools/blender/trains.py $train; done
 }
-stills() { # the pictures the start screen shows while the road loads: img/*.webp
-  node tools/stills/take.js && $PY tools/stills/pack.py
+stills() { # the pictures the start screen shows while the road loads, and the one a shared link shows: img/*
+  node tools/stills/take.js && node tools/stills/share.js && $PY tools/stills/pack.py
 }
 
 [ $# -gt 0 ] || { sed -n '2,5s/^# //p' "$0"; exit 1; }
