@@ -70,6 +70,7 @@ It needs WebGL 2 and an internet connection: [three.js](https://threejs.org) and
 | `js/start.js`, `ui.js` | The start screen and everything you can press |
 | `models/`, `tex/`, `img/` | 3D models, painted surfaces and the start-screen pictures |
 | `test/` | A test that plays the game |
+| `tools/` | The scripts that made all of the art |
 
 ## Test
 
@@ -83,4 +84,4 @@ The test takes a trip on a phone-sized screen with the game's own buttons: it st
 
 ## Credits
 
-[three.js](https://threejs.org) draws the 3D (MIT license). The typefaces are [National Park](https://fonts.google.com/specimen/National+Park) and [Overpass](https://fonts.google.com/specimen/Overpass) (Open Font License). Every model, picture and sound was made for this game.
+[three.js](https://threejs.org) draws the 3D (MIT license). The typefaces are [National Park](https://fonts.google.com/specimen/National+Park) and [Overpass](https://fonts.google.com/specimen/Overpass) (Open Font License). Every model, picture and sound was made for this game by the scripts in this repository.
