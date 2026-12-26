@@ -186,6 +186,23 @@ im = np.concatenate([A, B], 1).round().astype('u1')
 o = ROOT + '/tex/road.webp'
 Image.fromarray(im).convert('RGB').save(o, quality=86, method=6)
 print(os.path.getsize(o) // 1024, 'KB', im.shape)
+# where rain stands: in the wheel tracks, along the crumbling edges and in every dip. Brighter means deeper, so the longer it has rained the farther a pool reaches
+dip = 0.62 * noise(4, 17, 7, 61, 0.56) + 0.34 * noise(13, 60, 5, 62, 0.6)
+for c in (-1.85, 1.85):
+    for q in (-0.82, 0.82):
+        dip += (
+            0.80
+            * np.exp(-(((X - c - q) / 0.30) ** 2))
+            * (0.8 + 0.35 * noise(3, 24, 3, 63 + int(c > 0) + 2 * int(q > 0)))
+        ).astype('f4')
+dip += (0.55 * np.clip((np.abs(X) - 3.5) / 1.1, 0, 1)).astype('f4') - 0.42 * np.exp(-((X / 0.55) ** 2)).astype('f4')
+P = np.clip(0.5 + 0.21 * (dip - dip.mean()), 0, 1)
+Image.fromarray((P * 255 + 0.5).astype('u1')).convert('RGB').save(ROOT + '/tex/roadw.webp', quality=72, method=6)
+print(
+    os.path.getsize(ROOT + '/tex/roadw.webp') // 1024,
+    'KB',
+    [float(np.quantile(P, q).round(3)) for q in (0.05, 0.25, 0.5, 0.75, 0.95)],
+)
 v = np.concatenate(
     [
         np.clip((cv2.resize(d, (480, 3812))[:1600] - 0.0) / 0.06, 0, 1) * 255,

@@ -114,12 +114,12 @@
     return t;
   };
   /* three square pictures of whole hillsides of trees, one under the other: conifers, aspens, round desert trees */
-  const stack = (a, l) => {
+  const stack = (a, l, ch = 0) => {
     const D = new Uint8Array(RT.pixels(a).buffer),
       n = a.width;
     if (l) {
       const A = RT.pixels(l);
-      for (let i = 3; i < D.length; i += 4) D[i] = A[i - 3];
+      for (let i = 3; i < D.length; i += 4) D[i] = A[i - 3 + ch];
     }
     const t = new T.DataArrayTexture(D, n, n, a.height / n);
     t.format = T.RGBAFormat;
@@ -132,13 +132,26 @@
     return t;
   };
   /* four painted rock faces, one under the other: 0 jointed sandstone (128 m), 1 ledgy shale (64 m), 2 pink limestone (48 m), 3 mountain rock (160 m).
-   uKA is colour around middle grey, uKN is slope across, slope up, and how open each spot is to the sky */
+   uKA is colour around middle grey and how rough, uKN is slope across, slope up, how open each spot is to the sky, and how far it stands out */
   const uK = (RT.rockU = { uKA: { value: null }, uKN: { value: null } });
   let slopes = null;
   RT.loadLand = async () => {
     const p = n => RT.image('tex/' + n + '.webp');
-    const [h, r0, r1, c, w, s, a, i, n, k0, k1] = await Promise.all(
-      ['landh', 'land0', 'land1', 'landc', 'landw', 'lands', 'woods', 'woodsa', 'woodsn', 'rocks', 'rocksn'].map(p)
+    const [h, r0, r1, c, w, s, a, i, n, k0, k1, k2] = await Promise.all(
+      [
+        'landh',
+        'land0',
+        'land1',
+        'landc',
+        'landw',
+        'lands',
+        'woods',
+        'woodsa',
+        'woodsn',
+        'rocks',
+        'rocksn',
+        'rocksm'
+      ].map(p)
     );
     RT.readHeights(RT.pixels(h), h.width, h.height);
     L.cover = small(w, 2);
@@ -149,8 +162,8 @@
     uL.uLS.value = flat(s);
     uL.uWA.value = stack(a, i);
     uL.uWN.value = stack(n);
-    uK.uKA.value = stack(k0);
-    uK.uKN.value = stack(k1);
+    uK.uKA.value = stack(k0, k2);
+    uK.uKN.value = stack(k1, k2, 1);
   };
   /* the slopes arrive as two halves in a colour coding that survives being packed small; this unpacks them into one two-channel picture on the graphics chip */
   RT.bakeLand = R => {
@@ -296,6 +309,7 @@
 
   /* ---------- shader pieces ---------- */
   /* place in the pictures for a spot in the world u metres from the road */
+  RT.stack = stack;
   L.pars = `uniform sampler2D uLR,uLC,uLW,uLS; uniform highp sampler2DArray uWA,uWN; uniform float uHour,uSunUp;
   vec2 rtMap(vec3 wp,float u){ return vec2(-wp.z/${LOOP.toFixed(1)},.5+.5*asinh(u/${LA.toFixed(1)})/${LK.toFixed(6)}); }
   /* 1 in sun, 0 while a mountain stands between here and the sun */

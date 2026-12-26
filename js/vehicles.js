@@ -1,30 +1,28 @@
 'use strict';
 /* vehicles.js: paint, glass and lamps, and how the modelled cars are put together. The shapes themselves are in models/. */
 (() => {
-  const { T, clamp, lerp, ss, lin, TAU, U, Build } = RT;
+  const { T, clamp, ss } = RT;
 
   /* ---------- paint, glass and chrome ---------- */
   const cu = { uTail: { value: 0 }, uBrake: { value: 0 }, uLamp: { value: 0 }, uIn: { value: 0 } };
-  /* what a shiny thing sees around it: sky above, a dark ragged horizon, and the lit ground below */
-  const ENV = `uniform vec3 uGround;
-vec3 rtEnv(vec3 d){ float e=texture2D(uNoise,vec2(atan(d.z,d.x)*.7958,.31)).r; vec3 s=rtSky(normalize(vec3(d.x,abs(d.y)+.02,d.z))); float hz=.03+.10*max(e-.42,0.)*2.; vec3 low=mix(uHor*uHor*.34,uGround,rtSs(.0,-.35,d.y)); vec3 c=mix(low,s*s,smoothstep(hz-.10,hz+.13,d.y));
-  float cl=smoothstep(.46,.74,texture2D(uNoise,d.xz/(abs(d.y)+.35)*.09).r)*smoothstep(.08,.35,d.y); return mix(c,uCloudT*uCloudT*1.05,cl*.30*(1.-uNight)); }`;
-  U.uGround = { value: new T.Vector3(0.3, 0.2, 0.12) };
-  U.uCloudT = { value: new T.Vector3(1, 1, 1) };
-  /* aK: x = 1 tail lamp, 2 head lamp, 3 turn lamp, 4 always lit; y = shine, over 1 for metal; z = baked shade */
+  /* aK: x = 1 tail lamp, 2 head lamp, 3 turn lamp, 4 always lit; y = shine, over 1 for metal; z = baked shade. aS: what it is made of (stuff.js) */
   const paintMat = (key, uni) =>
     RT.lit(key, {
-      uniforms: uni,
-      vpars: 'attribute vec3 aK; varying vec3 vK;',
-      vmain: 'vK=aK;',
-      fpars: 'varying vec3 vK; uniform float uTail,uBrake,uLamp,uIn; uniform vec3 uCloudT;' + ENV,
-      flight: 'reflectedLight.indirectDiffuse*=vK.z*vK.z*(1.3-.3*vK.z); reflectedLight.directDiffuse*=.35+.65*vK.z;',
-      fend: `{ vec3 vd=normalize(vFogW),wn=inverseTransformDirection(normal,viewMatrix),rf=reflect(vd,wn); float mt=step(1.001,vK.y),sh=vK.y-mt,nv=clamp(-dot(vd,wn),0.,1.); float f0=mix(.045,.62,mt),fr=f0+(1.-f0)*pow(1.-nv,5.)*mix(.75,1.,mt); vec3 env=rtEnv(rf); float oc=mix(1.,vK.z*vK.z,.85);
-    outgoingLight=mix(outgoingLight,outgoingLight*.25,mt*sh); outgoingLight+=env*fr*sh*oc*mix(vec3(1.35),diffuseColor.rgb*1.5,mt);
-    outgoingLight+=vec3(1.,.95,.88)*(pow(max(dot(rf,uSun),0.),170.)*mix(1.0,1.8,mt)+pow(max(dot(rf,uSun),0.),22.)*.13)*sh*oc*(1.-uNight)*smoothstep(-.02,.05,uSun.y);
+      uniforms: Object.assign({}, RT.stuffU, uni),
+      vpars: 'attribute vec3 aK; attribute float aS; varying vec3 vK,vPo,vNo; varying float vS;',
+      vmain: 'vK=aK; vS=aS; vPo=position; vNo=normal;',
+      fpars:
+        'varying vec3 vK,vPo,vNo; varying float vS; uniform float uTail,uBrake,uLamp,uIn; ' + RT.ENV + '\n' + RT.STUFF,
+      fcolor: 'gAo=vK.z*vK.z; { float mt=step(1.001,vK.y); rtMade(vS,vPo,vNo,mt,vK.y-mt,diffuseColor.rgb); }',
+      fnormal: 'normal=normalize(normal+gBn);',
+      flight:
+        'reflectedLight.indirectDiffuse*=vK.z*vK.z*(1.3-.3*vK.z); reflectedLight.directDiffuse*=.35+.65*vK.z; gSh*=.2+.8*vK.z;',
+      around: 'rtSheen(rtEnv(reflect(vd,wn),gRo)*1.15)',
+      /* under the clear coat lie metal flakes: a wide soft gleam around the sun, and single sparks close by */
+      fend: `{ if(gFk>0.){ float nl=clamp(dot(normal,directLight.direction),0.,1.); vec3 h=normalize(geometryViewDir+directLight.direction); float g=pow(clamp(dot(normal,h),0.,1.),14.),fk=texture2D(uNoise,rtFlat(vPo,vNo)*4.3).a; fk*=fk; fk*=fk; outgoingLight+=directLight.color*nl*gSh*diffuseColor.rgb*gFk*g*(.34+2.4*fk*fk*smoothstep(9.,3.,length(vFogW))); }
     outgoingLight*=1.-.38*uNight*uIn; /* from inside, a bonnet as bright as the night sky would dazzle */
-    float gk=vK.x; if(gk>.5&&gk<1.5) outgoingLight=mix(outgoingLight,vec3(.62,.02,.01),.35)+vec3(1.,.07,.02)*(uTail*.7+uBrake*2.2);
-    else if(gk>1.5&&gk<2.5) outgoingLight+=vec3(1.,.93,.78)*(uLamp*2.4+.06); else if(gk>2.5&&gk<3.5) outgoingLight+=vec3(1.,.42,.04)*(uTail*.35); else if(gk>3.5) outgoingLight+=diffuseColor.rgb*mix(vec3(.25),vec3(.52,.44,.30),uLamp); }`
+    float gk=vK.x; if(gk>.5&&gk<1.5) outgoingLight=mix(outgoingLight,vec3(.42,.010,.005),.35+.4*uTail)+vec3(1.,.018,.006)*(uTail*1.9+uBrake*9.);
+    else if(gk>1.5&&gk<2.5) outgoingLight+=vec3(1.,.88,.68)*(uLamp*15.+.03); else if(gk>2.5&&gk<3.5) outgoingLight+=vec3(1.,.36,.03)*(uTail*.9); else if(gk>3.5) outgoingLight+=diffuseColor.rgb*mix(vec3(.25),vec3(1.1,.85,.52),uLamp); }`
     });
   const glassMat = (key, uni) => {
     const m = paintMat(key + 'glass', uni);
@@ -36,7 +34,7 @@ vec3 rtEnv(vec3 d){ float e=texture2D(uNoise,vec2(atan(d.z,d.x)*.7958,.31)).r; v
       old(sh);
       sh.fragmentShader = sh.fragmentShader.replace(
         '#include <opaque_fragment>',
-        `{ vec3 vd=normalize(vFogW),wn=inverseTransformDirection(normal,viewMatrix),rf=reflect(vd,wn); float nv=clamp(-dot(vd,wn),0.,1.),fr=.07+.93*pow(1.-nv,4.); vec3 env=rtEnv(rf); float sp=pow(max(dot(rf,uSun),0.),700.)*4.*(1.-uNight); diffuseColor.a=clamp(.46+fr*.75+sp,0.,1.); outgoingLight=vec3(.012,.018,.022)+(env*fr*1.25+vec3(1.,.93,.8)*sp)/diffuseColor.a; }\n#include <opaque_fragment>`
+        `{ vec3 vd=normalize(vFogW),wn=inverseTransformDirection(normal,viewMatrix),rf=reflect(vd,wn); float nv=clamp(-dot(vd,wn),0.,1.),fr=.07+.93*pow(1.-nv,4.); vec3 env=rtEnv(rf,0.); float sp=pow(max(dot(rf,uSun),0.),900.)*gSh*(1.-uNight); diffuseColor.a=clamp(.46+fr*.75+sp,0.,1.); outgoingLight=vec3(.012,.018,.022)+(env*fr*1.25+directLight.color*sp*7.)/diffuseColor.a; }\n#include <opaque_fragment>`
       );
     };
     return m;
@@ -202,7 +200,7 @@ vec3 rtEnv(vec3 d){ float e=texture2D(uNoise,vec2(atan(d.z,d.x)*.7958,.31)).r; v
         g.add(h);
         W.push(h);
       }
-    const blob = new T.Mesh(new T.PlaneGeometry(2.7, S.L * 1.14).rotateX(-Math.PI / 2), blobMat);
+    const blob = RT.unseen(new T.Mesh(new T.PlaneGeometry(2.7, S.L * 1.14).rotateX(-Math.PI / 2), blobMat));
     blob.position.y = 0.03;
     blob.renderOrder = 2;
     g.add(blob);
@@ -224,11 +222,11 @@ vec3 rtEnv(vec3 d){ float e=texture2D(uNoise,vec2(atan(d.z,d.x)*.7958,.31)).r; v
     m.castShadow = m.receiveShadow = true;
     m.position.z = 6.75;
     o.add(m);
-    const b = new T.Mesh(new T.PlaneGeometry(3.3, 7.2).rotateX(-Math.PI / 2), blobMat);
+    const b = RT.unseen(new T.Mesh(new T.PlaneGeometry(3.3, 7.2).rotateX(-Math.PI / 2), blobMat));
     b.position.set(0, 0.03, 6.75);
     b.renderOrder = 2;
     o.add(b);
     return o;
   };
-  Object.assign(RT, { SPEC, cu, halo, glowTex, blobMat, paintMat, ENV });
+  Object.assign(RT, { SPEC, cu, halo, glowTex, blobMat, paintMat });
 })();

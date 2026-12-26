@@ -654,6 +654,8 @@
  { float ph=instanceMatrix[3][0]*.21+instanceMatrix[3][2]*.13; float q=transformed.y*transformed.y; float w=sin(uTime*1.25+ph)*.018+sin(uTime*2.9+ph*2.1)*.007; transformed.x+=w*q; transformed.z+=w*.6*q; }
 #endif`;
   const grassy = RT.lit('grassy', {
+    ro: 0.55,
+    sp: 0.7,
     vpars: 'uniform float uTime;',
     vmain: SWAY.replace('.018', '.11').replace('.007', '.05'),
     side: T.DoubleSide,
@@ -661,27 +663,33 @@
     fend: `{ float bk=pow(max(dot(normalize(vFogW),uSun),0.),2.); outgoingLight+=diffuseColor.rgb*uGlow*bk*1.2; }`
   });
   const stiff = RT.lit('stiff', {
+    ro: 0.6,
     fcolor: `{ vec3 wq=vFogW+cameraPosition; diffuseColor.rgb*=.78+.46*texture2D(uNoise,vec2(wq.x+wq.z,wq.y)*.23).b; }`
   });
   /* built things: aK.x is how much the vertex lights up after dark; aK.z is what it is made of: 1 upright boards, 2 lapped siding, 3 ribbed metal, 4 plaster, 5 cut stone */
   const built = RT.lit('built', {
+    uniforms: RT.stuffU,
     vpars: 'attribute vec3 aK; varying vec3 vK,vP,vQ;',
     vmain: 'vK=aK; vP=position; vQ=normal;',
-    fpars: 'varying vec3 vK,vP,vQ; float rtHash(float n){ return fract(sin(n*12.9898)*43758.5453); }',
-    fcolor: `{ vec3 wq=vFogW+cameraPosition; diffuseColor.rgb*=.88+.24*texture2D(uNoise,vec2(wq.x+wq.z,wq.y)*.17).r;
-  if(vK.z>.5){ float hz=abs(vQ.x)>abs(vQ.z)?vP.z:vP.x, dk=rtSs(170.,40.,length(vFogW)); vec3 c=diffuseColor.rgb;
-    if(vK.z<1.5){ float b=hz*3.6,f=fract(b),w=fwidth(b); float gap=1.-smoothstep(.03,.03+w*1.6,min(f,1.-f)); c*=mix(1.,(.78+.40*rtHash(floor(b)))*(1.-.55*gap)*(.84+.34*texture2D(uNoise,vec2(hz*1.7,vP.y*.11)).b),dk); }
-    else if(vK.z<2.5){ float b=vP.y*4.6,f=fract(b); c*=mix(1.,(1.-.42*smoothstep(.80,1.,f))*(.90+.18*rtHash(floor(b)))*(.92+.16*texture2D(uNoise,vec2(hz*.21,vP.y*1.3)).b),dk); }
-    else if(vK.z<3.5){ float b=vP.z*2.7,f=abs(fract(b)-.5); float ru=smoothstep(.52,.72,texture2D(uNoise,vP.xz*.061+.2).r+.16*texture2D(uNoise,vP.xz*.31).g-.08); c=mix(c,vec3(.30,.13,.06),ru*.75); c*=mix(1.,.80+.42*smoothstep(.36,.47,f),dk); }
-    else if(vK.z<4.5){ float n=texture2D(uNoise,vec2(hz,vP.y)*.23).r, m=texture2D(uNoise,vec2(hz,vP.y)*1.1).b; c*=.80+.30*n+.12*m*dk; c*=.72+.28*smoothstep(-.2,1.1+.8*n,vP.y); }
-    else { vec2 q=vec2(hz*1.5,vP.y*2.4); float r=floor(q.y); q.x+=.5*mod(r,2.)+.3*rtHash(r); vec2 f=fract(q); float e=min(min(f.x,1.-f.x),min(f.y,1.-f.y)*.7); c*=mix(1.,(.45+.55*smoothstep(.02,.10,e))*(.75+.5*rtHash(floor(q.x)+r*17.)),dk); }
+    fpars: 'varying vec3 vK,vP,vQ;' + RT.STUFF,
+    fcolor: `gRo=.62; { vec3 wq=vFogW+cameraPosition; diffuseColor.rgb*=.88+.24*texture2D(uNoise,vec2(wq.x+wq.z,wq.y)*.17).r;
+  if(vK.z>.5){ vec2 q=rtFlat(vP,vQ); vec3 c=diffuseColor.rgb; float lum=dot(c,vec3(.3,.6,.1)); vec4 m;
+    if(vK.z<1.5){ m=rtLay(7.,q/2.,1.,c); gRo=m.x; }
+    /* boards lying down, each lapped over the one below, under old paint */
+    else if(vK.z<2.5){ m=rtLay(7.,vec2(q.y*.46,q.x*.5),.6,c); float f=fract(q.y*4.6); c=mix(diffuseColor.rgb*(.72+.28*m.z),c,.35)*(1.-.42*smoothstep(.80,1.,f)*smoothstep(170.,40.,length(vFogW))); gRo=mix(.55,m.x,.5); }
+    else if(vK.z<3.5){ m=rtLay(8.,vP.xz/2.,1.,c); float b=vP.z*2.7,f=abs(fract(b)-.5); c*=mix(1.,.80+.42*smoothstep(.36,.47,f),smoothstep(170.,40.,length(vFogW))); gRo=m.x; gMt=m.y*.85; gBn+=0.; }
+    else if(vK.z<4.5){ m=rtLay(9.,q/3.,1.,c); c*=.76+.24*smoothstep(-.2,1.3,vP.y); gRo=m.x; }
+    else { m=rtLay(10.,q/2.4,1.,c); gRo=m.x; }
     diffuseColor.rgb=c; } }`,
-    fend: 'outgoingLight+=diffuseColor.rgb*vK.x*(vK.y+(1.-vK.y)*smoothstep(.05,.6,uNight));',
+    fnormal: 'normal=normalize(normal+gBn);',
+    /* lit windows, bulbs and pump globes: k over 1 is a lamp that shows by day too */
+    fend: 'outgoingLight+=diffuseColor.rgb*diffuseColor.rgb*vK.x*2.6*(vK.y+(1.-vK.y)*smoothstep(.05,.6,uNight))+diffuseColor.rgb*vK.x*.35*smoothstep(.05,.6,uNight);',
     side: T.DoubleSide
   });
   const rockI = RT.lit('rockI', GROUND);
   /* prickly pear skin: rows of small spiny dots */
   const pads = RT.lit('pads', {
+    ro: 0.46,
     vpars: 'varying vec3 vP0;',
     vmain: 'vP0=position;',
     fpars: 'varying vec3 vP0;',
@@ -689,6 +697,7 @@
   });
   /* saguaro skin: deep pleats all round, a line of pale spines along each ridge */
   const pleat = RT.lit('pleat', {
+    ro: 0.5,
     vpars: 'varying vec3 vN0;',
     vmain: 'vN0=normal;',
     fpars: 'varying vec3 vN0;',
@@ -699,7 +708,7 @@
   const furry = RT.lit('furry', {
     fcolor: `{ vec3 wq=vFogW+cameraPosition; diffuseColor.rgb*=.70+.60*texture2D(uNoise,vec2(wq.x+wq.z,wq.y)*.9).b; }`,
     fnormal:
-      'float fz=pow(1.-abs(dot(normal,normalize(vViewPosition))),1.5); diffuseColor.rgb=mix(diffuseColor.rgb*.82,vec3(.90,.83,.55),fz*.85);',
+      'float fz=pow(max(1.-abs(dot(normal,normalize(vViewPosition))),0.),1.5); diffuseColor.rgb=mix(diffuseColor.rgb*.82,vec3(.90,.83,.55),fz*.85);',
     fend: '{ float bk=pow(max(dot(normalize(vFogW),uSun),0.),2.); outgoingLight+=vec3(.95,.85,.55)*uGlow*bk*fz*1.1; }'
   });
   /* loose stones carry the same painted rock, laid on from three sides */
@@ -709,9 +718,9 @@
     vmain: 'vPy=position.y;',
     fpars: 'uniform highp sampler2DArray uKA,uKN; vec3 gN; varying float vPy;',
     fcolor: `{ vec3 wq=vFogW+cameraPosition,wn=inverseTransformDirection(normalize(vNormal),viewMatrix),w=abs(wn)+.02; w*=w; w*=w; w/=w.x+w.y+w.z; float red=step(.12,diffuseColor.r-diffuseColor.b),k=mix(3.,1.,red),s=mix(.040,.070,red);
-  vec3 qa=vec3(vec2(wq.z,-wq.y)*s,k),qb=vec3(vec2(wq.x,wq.z)*s+.31,k),qc=vec3(vec2(wq.x,-wq.y)*s+.62,k); vec3 a=texture(uKN,qa).xyz,b=texture(uKN,qb).xyz,c=texture(uKN,qc).xyz,t=texture(uKA,qa).rgb*w.x+texture(uKA,qb).rgb*w.y+texture(uKA,qc).rgb*w.z; float o=a.z*w.x+b.z*w.y+c.z*w.z; a.xy=a.xy*2.-1.; b.xy=b.xy*2.-1.; c.xy=c.xy*2.-1.; gN=vec3(b.x*w.y+c.x*w.z,a.y*w.x+c.y*w.z,a.x*w.x-b.y*w.y)*1.25;
+  vec3 qa=vec3(vec2(wq.z,-wq.y)*s,k),qb=vec3(vec2(wq.x,wq.z)*s+.31,k),qc=vec3(vec2(wq.x,-wq.y)*s+.62,k); vec3 a=texture(uKN,qa).xyz,b=texture(uKN,qb).xyz,c=texture(uKN,qc).xyz; vec4 t=texture(uKA,qa)*w.x+texture(uKA,qb)*w.y+texture(uKA,qc)*w.z; gRo=t.a; float o=a.z*w.x+b.z*w.y+c.z*w.z; a.xy=a.xy*2.-1.; b.xy=b.xy*2.-1.; c.xy=c.xy*2.-1.; gN=vec3(b.x*w.y+c.x*w.z,a.y*w.x+c.y*w.z,a.x*w.x-b.y*w.y)*1.25;
   /* darker where it meets the ground, paler on top where sun and dust lie */
-  diffuseColor.rgb*=t*2.*(.42+.80*o)*(.46+.54*smoothstep(-.14,.34,vPy+wn.y*.10))*mix(.94,1.24,smoothstep(.25,.85,wn.y+gN.y*.4))*(.86+.28*texture2D(uNoise,wq.xz*.19+wq.y*.13).g); }`,
+  gAo=o; diffuseColor.rgb*=t.rgb*2.*(.42+.80*o)*(.46+.54*smoothstep(-.14,.34,vPy+wn.y*.10))*mix(.94,1.24,smoothstep(.25,.85,wn.y+gN.y*.4))*(.86+.28*texture2D(uNoise,wq.xz*.19+wq.y*.13).g); }`,
     fnormal: 'normal=normalize(normal+(viewMatrix*vec4(gN,0.)).xyz);'
   });
   RT.mats = { grassy, stiff, built, rockI, stone };
@@ -785,6 +794,7 @@
     hi.castShadow = !!s.cast;
     hi.receiveShadow = true;
     hi.matrixAutoUpdate = false;
+    if (s.near || s.gone < 310) RT.unseen(hi);
     const o = { k, v, hi, lo: null, n: 0 };
     if (g[1]) {
       o.lo = new T.InstancedMesh(g[1], s.mat, s.cap);

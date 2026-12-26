@@ -2,7 +2,7 @@
 /* rail.js: where the railway runs. Four stretches of track keep the road company, each from one tunnel mouth to another.
    d is trip metres, u metres right of the road's centre line; heights follow the road's own rise and fall, smoothed as a railway would have it. */
 (() => {
-  const { clamp, lerp, ss, mod, LOOP, roadX, roadY, roadT } = RT;
+  const { clamp, lerp, ss, mod, LOOP, roadY } = RT;
   /* hill: extra ground heaped over the tunnel mouth, metres high and across. gate: how the mouth is built. kinds: which trains run here, most likely first */
   const LINES = (RT.LINES = [
     {

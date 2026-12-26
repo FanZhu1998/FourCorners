@@ -4,19 +4,21 @@ A calm 3D road trip through Colorado, Utah and Arizona that runs in a phone or d
 
 **[Play it in your browser](https://fan-zhu.com/FourCorners/)**, on a phone or a computer.
 
-![A steam train keeps pace with the car through gold aspens in Colorado](docs/colorado.jpg)
+![Monument Valley at sunset after rain, with a passenger train coming](docs/arizona.jpg)
 
 | | |
 | --- | --- |
-| ![Red walls and the river at Castle Valley, with a passenger train coming](docs/utah.jpg) | ![Monument Valley at sunset, with a freight train alongside](docs/arizona.jpg) |
-| ![The view from the driver's seat](docs/driver-seat.jpg) | ![An oncoming train at night among the saguaros](docs/night.jpg) |
-| ![Rust-red slopes near Red Mountain Pass](docs/red-mountain.jpg) | ![The hoodoos of Bryce Canyon from the overlook](docs/bryce.jpg) |
+| ![A steam train keeps pace with the car through gold aspens in Colorado](docs/colorado.jpg) | ![Red walls and the river at Castle Valley, with a passenger train coming](docs/utah.jpg) |
+| ![The view from the driver's seat](docs/driver-seat.jpg) | ![An oncoming train and a motel at night](docs/night.jpg) |
+| ![Crystal Lake mirrors the mountains](docs/crystal-lake.jpg) | ![The hoodoos of Bryce Canyon from the overlook](docs/bryce.jpg) |
+| ![The road over Red Mountain Pass](docs/red-mountain.jpg) | ![The camper and its reflection in the wet street](docs/camper.jpg) |
 
 ## The drive
 
 - **One loop of 28 km** joins places that are really hours apart: aspen valleys and high passes on US 550, red canyons and hoodoos in Utah, Monument Valley on US 163, then saguaros under the stars. A lap goes from morning to night, or you can hold the hour you like best.
 - **Nine overlooks**, from Crystal Lake to Bryce Canyon and Horseshoe Bend. Pull over, pick the light, take the photo and keep it as a postcard.
 - **Trains** run beside about a third of the road: a steam train in Colorado, silver passenger trains and long freights farther south. Some go your way, some come towards you.
+- **Light like a film.** Sunbeams cross the morning mist and headlights cut through the dark. After rain the road mirrors the country beside it, and so do the lakes and rivers. Lamps and neon glow, and every state and hour has its own film colors.
 - **Two seats.** Follow the car from behind and above, or sit behind the wheel with working dials and mirrors.
 - **Three cars** in seven colors: a trail wagon, a camper and a sedan.
 - **A radio** with four stations. The browser plays all of the music itself, note by note, and nothing is a recording.
@@ -38,6 +40,8 @@ python3 -m http.server 8000
 ```
 
 Then open <http://localhost:8000>. To play on a phone, connect it to the same Wi-Fi and open `http://` followed by your computer's network address and `:8000`.
+
+When a phone cannot keep up, the game gives up a little at a time: first some sharpness, then the finest of the light, and later the mirrors on wet road.
 
 It needs WebGL 2 and an internet connection: [three.js](https://threejs.org) and the two typefaces come from public hosts. Postcards and settings stay in your own browser.
 
@@ -65,7 +69,10 @@ It needs WebGL 2 and an internet connection: [three.js](https://threejs.org) and
 | `js/route.js` | The road: every bend, climb, overlook and hour of the day |
 | `js/land.js`, `terrain.js`, `places.js` | The country around it, near and far, and the landmarks |
 | `js/trees.js`, `props.js`, `air.js` | What grows, stands and flies there |
-| `js/sky.js`, `fx.js` | Sky, clouds, sunlight and the finished picture |
+| `js/sky.js` | Sky, clouds and sunlight |
+| `js/core.js`, `stuff.js` | How light falls on things, and what they are made of: paint, steel, leather, wood, plaster |
+| `js/mirror.js` | Reflections on wet roads and water |
+| `js/fx.js` | The finished picture: sunbeams, mist, glow and film colors |
 | `js/rail.js`, `trains.js` | The railroad and its timetable |
 | `js/car.js`, `vehicles.js`, `seat.js` | Driving, the cars and the driver's seat |
 | `js/audio.js` | Engine, wind, whistles and the radio |

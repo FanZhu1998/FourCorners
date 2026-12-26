@@ -2,7 +2,7 @@
 /* trees.js: every tree, shrub, tuft of grass and flower. They are grown leaf by leaf beforehand and painted into one picture (tex/trees*.webp).
    Trees near the camera are real models from models/trees.json; past about 90 m each one is a flat picture that turns to face you and is lit from the same side. */
 (() => {
-  const { T, clamp, lerp, lin, U, TAU } = RT;
+  const { T, clamp, TAU } = RT;
   const KINDS = [
       'aspen0',
       'aspen1',
@@ -29,10 +29,10 @@
     lo: 72,
     hi: 88
   }; /* between these distances the picture fades in over the model, then the model fades out */
-  const F = (RT.forest = { ready: false, KINDS, FAR, near: {} });
+  const F = (RT.forest = { ready: false, KINDS, FAR, near: {}, uLod: { value: new T.Vector2(FAR.lo, FAR.hi) } });
   const uTree = { value: null },
     uTreeN = { value: null },
-    uLod = { value: new T.Vector2(FAR.lo, FAR.hi) },
+    uLod = F.uLod,
     uCell = { value: KINDS.map(() => new T.Vector4()) },
     uBox = { value: KINDS.map(() => new T.Vector4()) };
 
@@ -62,6 +62,8 @@
   const make = () => {
     F.nearMat = soft(
       RT.lit('treenear', {
+        ro: 0.5 /* leaves have a waxy skin */,
+        sp: 0.85,
         map: uTree.value,
         alphaTest: 0.02,
         side: T.DoubleSide,
@@ -71,12 +73,14 @@
         fpars: 'varying float vA,vDs; uniform vec2 uLod;',
         fcolor: `{ float fo=1.-smoothstep(.48,1.,(vDs-uLod.x)/(uLod.y-uLod.x)); if(fo<.01) discard; ${cut('diffuseColor.a', 'vMapUv', '.16')} ${FADE} }`,
         fnormal: 'normal=normalize(normal*faceDirection+(viewMatrix*vec4(0.,.22,0.,0.)).xyz);',
-        flight: 'reflectedLight.indirectDiffuse*=vA; reflectedLight.directDiffuse*=.40+.60*vA;',
+        flight: 'reflectedLight.indirectDiffuse*=vA; reflectedLight.directDiffuse*=.40+.60*vA; gSh*=vA*vA; gAo=vA*.8;',
         fend: '{ ' + GLOWK.replace('GK', '(1.1*vA)') + ' }'
       })
     );
     F.farMat = soft(
       RT.lit('treefar', {
+        ro: 0.7,
+        sp: 0.6,
         vc: false,
         alphaTest: 0.02,
         side: T.DoubleSide,
@@ -90,12 +94,15 @@
         fcolor: `{ float fo=smoothstep(0.,.52,(vDs-uLod.x)/(uLod.y-uLod.x)); if(fo<.01) discard; vec4 tx=texture2D(uTree,vT); diffuseColor.rgb=tx.rgb*vTint*mix(.62,1.04,smoothstep(0.,.6,vH)); ${cut('tx.a', 'vT', '.20')} ${FADE} }`,
         fnormal:
           '{ vec3 nt=texture2D(uTreeN,vT).xyz*2.-1.; vec3 fw=normalize(vec3(vFogW.x,0.,vFogW.z)); vec3 wn=normalize(vRt*nt.x+vec3(0.,1.,0.)*(nt.y+.16)-fw*nt.z); normal=normalize((viewMatrix*vec4(wn,0.)).xyz); }',
-        flight: 'reflectedLight.directDiffuse*=vLt.x; reflectedLight.indirectDiffuse*=.40+.60*vLt.y;',
+        flight:
+          'reflectedLight.directDiffuse*=vLt.x; gSh*=vLt.x*.6; gAo=vLt.y*.7; reflectedLight.indirectDiffuse*=.40+.60*vLt.y;',
         fend: '{ ' + GLOWK.replace('GK', '(.95*vLt.x)') + ' }'
       })
     );
     F.tuftMat = soft(
       RT.lit('tuft', {
+        ro: 0.55,
+        sp: 0.6,
         map: uTree.value,
         vc: false,
         alphaTest: 0.02,
@@ -104,7 +111,7 @@
         vmain:
           'vY=position.y; { vec3 O=instanceMatrix[3].xyz; vDs=distance((modelMatrix*vec4(O,1.)).xz,cameraPosition.xz); float ph=O.x*.31+O.z*.23; float sw=(sin(uTime*1.6+ph)*.07+sin(uTime*3.7+ph*2.3)*.03)*position.y*position.y; transformed.x+=sw; transformed.z+=sw*.5; transformed*=1.-smoothstep(120.,165.,vDs); }',
         fpars: 'varying float vDs,vY;',
-        fcolor: `{ ${cut('diffuseColor.a', 'vMapUv', '.22')} diffuseColor.rgb*=mix(.78,1.08,vY); }`,
+        fcolor: `{ ${cut('diffuseColor.a', 'vMapUv', '.22')} diffuseColor.rgb*=mix(.78,1.08,vY); gAo=clamp(vY,0.,1.); }`,
         fnormal: 'normal=normalize((viewMatrix*vec4(0.,1.,0.,0.)).xyz);',
         fend: '{ ' + GLOWK.replace('GK', '(.9*vY)') + ' }'
       })
@@ -295,7 +302,7 @@
     for (const k of KINDS) {
       const n = F.near[k],
         cap = ROOM[k.replace(/\d/, '')],
-        m = (n.mesh = new T.InstancedMesh(n.geo, F.nearMat, cap));
+        m = (n.mesh = RT.unseen(new T.InstancedMesh(n.geo, F.nearMat, cap)));
       m.instanceMatrix.setUsage(T.DynamicDrawUsage);
       m.instanceColor = new T.InstancedBufferAttribute(new Float32Array(cap * 3).fill(1), 3);
       m.instanceColor.setUsage(T.DynamicDrawUsage);

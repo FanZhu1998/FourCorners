@@ -2,7 +2,7 @@
 /* air.js: small things in the air. Aspen leaves that lift as the car passes, flakes at the pass, dust that catches a low sun,
    tumbleweeds, headlight beams and shooting stars. */
 (() => {
-  const { T, clamp, lerp, ss, mod, rng, U, TAU, lin, Build, roadX, roadY, roadT, SPEC } = RT;
+  const { T, clamp, ss, mod, rng, U, TAU, lin, Build, SPEC } = RT;
   const A = {
     uC: { value: new T.Vector3() },
     uCar: { value: new T.Vector3() },
@@ -26,7 +26,7 @@
 
   /* everything floats in a box around the camera that wraps, so it never runs out. The car pushes the air: things lift and part behind it, and none get inside */
   const DRIFT =
-    'uniform vec3 uC,uCar,uH; uniform float uTime,uV,uIn; vec3 drift(vec3 p,vec3 B,float k){ p=mod(p-uC+.5*B,B)+uC-.5*B; vec3 q=p-uCar; float al=dot(q.xz,uH.xz),lt=dot(q.xz,vec2(-uH.z,uH.x)); float w=exp(-pow((-al-5.5)/6.5,2.))*exp(-pow(lt/3.2,2.))*uV; p.y+=w*k*1.9; p.xz+=vec2(-uH.z,uH.x)*sign(lt)*w*k*1.4; float bx=step(abs(lt),1.05)*step(abs(al),2.5)*step(q.y,2.1)*step(-.2,q.y); gIn=bx; return p; }';
+    'uniform vec3 uC,uCar,uH; uniform float uTime,uV,uIn; vec3 drift(vec3 p,vec3 B,float k){ p=mod(p-uC+.5*B,B)+uC-.5*B; vec3 q=p-uCar; float al=dot(q.xz,uH.xz),lt=dot(q.xz,vec2(-uH.z,uH.x)); float w=exp(-(al+5.5)*(al+5.5)/42.25-lt*lt/10.24)*uV; p.y+=w*k*1.9; p.xz+=vec2(-uH.z,uH.x)*sign(lt)*w*k*1.4; float bx=step(abs(lt),1.05)*step(abs(al),2.5)*step(q.y,2.1)*step(-.2,q.y); gIn=bx; return p; }';
 
   RT.makeAir = sc => {
     {
@@ -47,9 +47,9 @@
         float a1=t*(1.6+2.6*R)+R*80.,a2=t*(1.1+1.9*fract(R*5.3))+R*31.; vec3 X=vec3(cos(a1),sin(a1)*.6,sin(a1)*.8),N0=vec3(sin(a2)*.7,cos(a2),.45); vec3 Z=normalize(cross(X,N0)),Y=cross(Z,X); vec3 w=p+(X*position.x+Y*position.y)*s; vU=position.xy; vR=fract(R*7.7); vL=abs(dot(Z,uSun)); vec4 mv=viewMatrix*vec4(w,1.); vB=pow(max(dot(normalize(w-cameraPosition),uSun),0.),2.); if(-mv.z<2.6) mv.xyz*=0.; gl_Position=projectionMatrix*mv; }`,
         fragmentShader: `varying vec2 vU; varying float vR,vL,vB; uniform vec3 uSunC,uAmb,uGlow; void main(){ /* a round aspen leaf: fine teeth, a small tip, a stalk and pale veins */
         float a=atan(vU.y,vU.x),r=length(vU),d=r*(1.13-.15*cos(a)+.014*cos(a*25.))-.05*exp(-a*a*26.); float y=abs(vU.y),f=max(fwidth(d),.01); float al=1.-smoothstep(1.-f,1.+f*.3,d); al=max(al,(1.-smoothstep(.02,.035+f,y))*step(vU.x,-.6)*step(r,.99)); if(al<.02) discard;
-        vec3 c=mix(vec3(.98,.77,.15),vec3(.94,.52,.12),smoothstep(.45,1.,vR)); c=mix(c,vec3(.72,.40,.10),smoothstep(.62,1.02,d)*.55*vR); float v=abs(fract((vU.x-y*.95)*2.6+.5)-.5)/2.6; c*=1.+.20*(1.-smoothstep(.0,.05,y))+.13*(1.-smoothstep(.0,.045,v))*smoothstep(.05,.12,y)-.05; gl_FragColor=vec4(min(c*(uAmb+uSunC*(.25+.75*vL))+uGlow*vB*.5,1.),al); }`
+        vec3 c=mix(vec3(.98,.77,.15),vec3(.94,.52,.12),smoothstep(.45,1.,vR)); c=mix(c,vec3(.72,.40,.10),smoothstep(.62,1.02,d)*.55*vR); float v=abs(fract((vU.x-y*.95)*2.6+.5)-.5)/2.6; c*=1.+.20*(1.-smoothstep(.0,.05,y))+.13*(1.-smoothstep(.0,.045,v))*smoothstep(.05,.12,y)-.05; gl_FragColor=vec4(c*(uAmb+uSunC*(.20+.60*vL))*.86+uGlow*vB*.5,al); }`
       });
-      leaves = new T.Mesh(g, m);
+      leaves = RT.unseen(new T.Mesh(g, m));
       leaves.n = n;
       leaves.frustumCulled = false;
       leaves.matrixAutoUpdate = false;
@@ -77,7 +77,7 @@
           fs +
           ' }'
       });
-      const p = new T.Points(g, m);
+      const p = RT.unseen(new T.Points(g, m));
       p.n = n;
       p.frustumCulled = false;
       p.matrixAutoUpdate = false;
@@ -176,11 +176,11 @@
         vertexShader:
           'varying float vF; varying vec3 vN,vV; void main(){ vF=uv.x; vec4 mv=modelViewMatrix*vec4(position,1.); vN=normalMatrix*normal; vV=mv.xyz; gl_Position=projectionMatrix*mv; }',
         fragmentShader:
-          'varying float vF; varying vec3 vN,vV; uniform float uK; void main(){ float e=abs(dot(normalize(vN),normalize(vV))); gl_FragColor=vec4(vec3(1.,.86,.62)*uK*pow(1.-vF,2.2)*smoothstep(.0,.05,vF)*e*e,1.); }'
+          'varying float vF; varying vec3 vN,vV; uniform float uK; void main(){ float e=abs(dot(normalize(vN),normalize(vV))); gl_FragColor=vec4(vec3(1.,.86,.62)*uK*pow(max(1.-vF,0.),2.2)*smoothstep(.0,.05,vF)*e*e,1.); }'
       });
       beams = new T.Group();
       for (const s of [-1, 1]) {
-        const o = new T.Mesh(g, m);
+        const o = RT.unseen(new T.Mesh(g, m));
         o.s = s;
         o.frustumCulled = false;
         o.renderOrder = 5;
@@ -204,7 +204,7 @@
         vertexShader:
           'varying vec2 vT; void main(){ vT=uv; vec4 p=projectionMatrix*mat4(mat3(viewMatrix))*vec4(position*100.,1.); gl_Position=p.xyww; }',
         fragmentShader:
-          'varying vec2 vT; uniform float uK; void main(){ float a=pow(vT.x,2.5)*(1.-vT.y*vT.y); gl_FragColor=vec4(vec3(.82,.90,1.)*a*uK,1.); }'
+          'varying vec2 vT; uniform float uK; void main(){ float a=pow(max(vT.x,0.),2.5)*max(1.-vT.y*vT.y,0.); gl_FragColor=vec4(vec3(.82,.90,1.)*a*uK,1.); }'
       });
       star = new T.Mesh(g, m);
       star.frustumCulled = false;
@@ -292,7 +292,14 @@
     if (weeds.visible) weeds.instanceMatrix.needsUpdate = true;
     /* beams follow the lamps */
     const on = c.lights * ss(0.15, 0.75, night) * (c.view === 1 && !RT.camState.vista ? 0.35 : 1);
-    beams.visible = on > 0.02;
+    {
+      /* where the air itself is lit (fx.js) the beams are part of it. Phones that leave that out get two cones of thin glow instead */
+      const l = RT.fx.lamps[0],
+        d = U.uHeadD.value;
+      l.p.set(U.uHeadP.value.x, U.uHeadP.value.y, U.uHeadP.value.z, on * 2.6);
+      l.d.set(d.x, d.y, d.z, 0.9);
+    }
+    beams.visible = on > 0.02 && RT.fx.level < 2;
     if (beams.visible) {
       const m = c.model,
         e = SPEC[c.type].head;

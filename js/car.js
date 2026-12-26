@@ -350,9 +350,9 @@
       if (tall) fov = Math.min(fov * 1.1, 92);
       RT.camFront = true;
     } else if (cam.garage) {
-      const a = cam.h + 0.62 + Math.sin(cam.t * 0.16) * 0.5 + cam.look * 1.8,
+      const a = cam.h + (cam.side || 1) * (0.62 + Math.sin(cam.t * 0.16) * 0.4) + cam.look * 1.8,
         D = tall ? 11.6 : 8.6;
-      A.set(c.x + Math.sin(a) * D, c.y + 2.1 + cam.lookP * 2, -c.d - Math.cos(a) * D);
+      A.set(c.x + Math.sin(a) * D, c.y + 1.55 + cam.lookP * 2, -c.d - Math.cos(a) * D);
       const gy = groundNear(A) + 0.5;
       if (A.y < gy) A.y = gy;
       Bv.set(c.x, c.y + (tall ? -0.55 : -0.1), -c.d);
@@ -558,6 +558,9 @@
       }
       Tn.wait = 13 + 26 * rnd();
     }
+    const lamp = RT.fx.lamps[1];
+    let near = 420;
+    lamp.p.w = 0;
     for (const o of others) {
       if (!o.on) continue;
       o.d -= o.v * Math.cos(roadT(o.d)) * dt;
@@ -574,11 +577,17 @@
         g = ((roadY(o.d + 3) - roadY(o.d - 3)) / 6) * Math.cos(th);
       o.g.position.set(x, roadY(o.d) - roadBank(o.d) * o.u, -o.d);
       o.g.rotation.set(Math.atan(-g), Math.PI - th, 0, 'YXZ');
+      if (gap > -8 && gap < near && ou.uLamp.value > 0.02) {
+        /* the nearest pair of headlights shows in the air */
+        near = gap;
+        lamp.p.set(x - Math.sin(th) * 2.3, o.g.position.y + 0.75, -o.d + Math.cos(th) * 2.3, ou.uLamp.value * 3);
+        lamp.d.set(-Math.sin(th), -0.035, Math.cos(th), 0.93);
+      }
       for (const w of o.wheels) w.children[0].rotation.x -= (o.v * dt) / 0.36;
       for (const h of o.heads) {
         h.visible = ou.uLamp.value > 0.02;
-        h.material.opacity = ou.uLamp.value;
-        h.scale.setScalar(1.5 + clamp(gap / 260) * 3.4);
+        h.material.opacity = ou.uLamp.value * 0.7;
+        h.scale.setScalar(1.2 + clamp(gap / 260) * 3);
       }
       for (const h of o.tails) h.visible = false;
       if (!o.passed && gap < 9) {
@@ -609,13 +618,18 @@
     const m = new T.ShaderMaterial({
       transparent: true,
       depthWrite: false,
-      uniforms: { uC: { value: new T.Vector3(0.7, 0.6, 0.5) }, uPR: { value: 1 }, uH: { value: 800 } },
+      uniforms: {
+        uC: { value: new T.Vector3(0.7, 0.6, 0.5) },
+        uA: { value: 0.5 },
+        uPR: { value: 1 },
+        uH: { value: 800 }
+      },
       vertexShader:
         'attribute vec2 aL; varying float vA; uniform float uH; void main(){ vec4 m=modelViewMatrix*vec4(position,1.); gl_Position=projectionMatrix*m; vA=aL.x; gl_PointSize=min(aL.y*uH/max(-m.z,.5),220.); }',
       fragmentShader:
-        'varying float vA; uniform vec3 uC; void main(){ float r=length(gl_PointCoord-.5)*2.; gl_FragColor=vec4(uC,vA*(1.-smoothstep(.1,1.,r))*.5); }'
+        'varying float vA; uniform vec3 uC; uniform float uA; void main(){ float r=length(gl_PointCoord-.5)*2.; gl_FragColor=vec4(uC,vA*(1.-smoothstep(.1,1.,r))*uA); }'
     });
-    dust.p = new T.Points(g, m);
+    dust.p = RT.unseen(new T.Points(g, m));
     dust.p.frustumCulled = false;
     dust.p.renderOrder = 3;
     for (let i = 0; i < DN; i++) dust.a.push({ l: 0 });
@@ -623,7 +637,9 @@
   };
   RT.stepDust = (dt, light, h) => {
     const c = car;
-    dust.t = (dust.t || 0) + dt * c.off * Math.min(1, c.v / 10) * 42;
+    /* on wet road the tyres throw up a little spray instead */
+    const spray = c.off < 0.1 && !c.parked ? (RT.wetHere || 0) * clamp((c.v - 7) / 17) : 0;
+    dust.t = (dust.t || 0) + dt * (c.off * Math.min(1, c.v / 10) * 42 + spray * 34);
     const b = RT.biome(c.d),
       kd = b.t > 0.5 ? b.b : b.a,
       col = [
@@ -635,13 +651,21 @@
         [0.76, 0.42, 0.26],
         [0.74, 0.6, 0.44]
       ][kd];
-    dust.p.material.uniforms.uC.value.set(col[0] * light, col[1] * light, col[2] * light);
+    if (spray > 0) {
+      const m = U.uMid.value,
+        z = U.uHor.value;
+      dust.p.material.uniforms.uC.value.set((m.x + z.x) * 0.45, (m.y + z.y) * 0.45, (m.z + z.z) * 0.45);
+      dust.p.material.uniforms.uA.value = 0.17;
+    } else {
+      dust.p.material.uniforms.uC.value.set(col[0] * light, col[1] * light, col[2] * light);
+      dust.p.material.uniforms.uA.value = 0.5;
+    }
     dust.p.material.uniforms.uH.value = h;
     while (dust.t > 1) {
       dust.t--;
       const q = dust.a[(dust.i = (dust.i + 1) % DN)],
         s = rnd() < 0.5 ? -0.8 : 0.8;
-      q.l = q.L = 1.1 + rnd() * 0.8;
+      q.l = q.L = (1.1 + rnd() * 0.8) * (spray > 0 ? 0.5 : 1);
       q.x = c.x + Math.cos(c.phi) * s - Math.sin(c.phi) * 1.4;
       q.y = c.y + 0.15;
       q.z = -c.d + Math.sin(c.phi) * s + Math.cos(c.phi) * 1.4;

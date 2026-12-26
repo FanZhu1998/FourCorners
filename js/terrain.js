@@ -688,43 +688,40 @@
   };
 
   /* ---------- the ground material ---------- */
-  /* six painted squares (tex/ground.webp colour, tex/groundn.webp slope and height): 0 grass, 1 gravel, 2 sand, 3 rock face, 4 forest from above, 5 asphalt */
-  /* three larger painted squares, 7 m across, seen from straight above (tex/turf.webp): 0 meadow, 1 dry scrub, 2 fallen leaves. Kept as the root of a quarter of colour over average */
+  /* six painted squares: 0 grass, 1 gravel, 2 sand, 3 rock face, 4 forest from above, 5 asphalt. uGA is colour and how rough (tex/ground.webp, groundm.webp),
+     uGN slope, height and how open each spot is to the sky (tex/groundn.webp, groundm.webp) */
+  /* three larger painted squares, 7 m across, seen from straight above: 0 meadow, 1 dry scrub, 2 fallen leaves. uTF is the root of a quarter of colour over average
+     (tex/turf.webp), uTN is slope and how rough (tex/turfn.webp) */
   const uGA = { value: null },
     uGN = { value: null },
     uTF = { value: null },
+    uTN = { value: null },
     uRD = { value: null };
   RT.loadGround = async () => {
-    const [a, b, c] = await Promise.all(['ground', 'groundn', 'turf'].map(k => RT.image('tex/' + k + '.webp')));
-    for (const [i, u] of [
-      [a, uGA],
-      [b, uGN],
-      [c, uTF]
-    ]) {
-      const n = i.width,
-        t = (u.value = new T.DataArrayTexture(new Uint8Array(RT.pixels(i).buffer), n, n, i.height / n));
-      t.format = T.RGBAFormat;
-      t.wrapS = t.wrapT = T.RepeatWrapping;
-      t.minFilter = T.LinearMipmapLinearFilter;
-      t.magFilter = T.LinearFilter;
-      t.generateMipmaps = true;
-      t.anisotropy = 8;
-      t.needsUpdate = true;
-    }
-    /* 76 m of old road seen from above (tex/road.webp): left half how far the nearest crack is, right half wear and stains */
-    const im = await RT.image('tex/road.webp'),
-      px = RT.pixels(im),
+    const [a, b, m, c, d, im, iw] = await Promise.all(
+      ['ground', 'groundn', 'groundm', 'turf', 'turfn', 'road', 'roadw'].map(k => RT.image('tex/' + k + '.webp'))
+    );
+    uGA.value = RT.stack(a, m);
+    uGN.value = RT.stack(b, m, 1);
+    uTF.value = RT.stack(c);
+    uTN.value = RT.stack(d);
+    for (const u of [uGA, uGN, uTF, uTN]) u.value.anisotropy = 8;
+    /* 76 m of old road seen from above: how far the nearest crack is, wear and stains (left and right half of tex/road.webp), and where rain stands (tex/roadw.webp) */
+    const px = RT.pixels(im),
+      pw = RT.pixels(iw),
       w = im.width / 2,
       h = im.height,
-      o = new Uint8Array(w * h * 2);
+      o = new Uint8Array(w * h * 4);
     for (let y = 0; y < h; y++)
       for (let x = 0; x < w; x++) {
-        const k = (y * w + x) * 2,
+        const k = (y * w + x) * 4,
           q = (y * w * 2 + x) * 4;
         o[k] = px[q];
         o[k + 1] = px[q + w * 4];
+        o[k + 2] = pw[k];
+        o[k + 3] = 255;
       }
-    const t = (uRD.value = new T.DataTexture(o, w, h, T.RGFormat));
+    const t = (uRD.value = new T.DataTexture(o, w, h, T.RGBAFormat));
     t.wrapT = T.RepeatWrapping;
     t.minFilter = T.LinearMipmapLinearFilter;
     t.magFilter = T.LinearFilter;
@@ -734,18 +731,23 @@
   };
   const ROCKFN = `/* the beds of pink, orange and white limestone at Bryce, by height */
   vec3 rtPink(float y,float n){ y+=(n-.5)*5.; float a=texture2D(uNoise,vec2(y*.0117,.37)).r,b=texture2D(uNoise,vec2(y*.045,.71)).g,c=texture2D(uNoise,vec2(y*.13,.13)).r; vec3 o=mix(vec3(.72,.20,.062),vec3(.90,.44,.21),smoothstep(.36,.62,a*.5+b*.5)); return mix(o,vec3(.95,.76,.58),smoothstep(.52,.66,b*.55+c*.45+smoothstep(118.,168.,y)*.13)*.9); }
-  /* a painted rock face laid on from the two sides, blended by which way the wall looks. adds slope, colour and openness */
+  /* a painted rock face laid on from the two sides, blended by which way the wall looks. adds slope, colour with roughness, and openness */
   uniform highp sampler2DArray uKA,uKN;
-  void rtFace(vec3 p,vec2 w,float s,float k,float m,inout vec3 n,inout vec3 c,inout float o){
-    if(m*w.x>.02){ vec2 q=vec2(p.z,-p.y)*s; vec3 a=texture(uKN,vec3(q,k)).xyz; float t=m*w.x; n+=vec3(0.,a.y*2.-1.,a.x*2.-1.)*t; o+=a.z*t; c+=texture(uKA,vec3(q,k)).rgb*t; }
-    if(m*w.y>.02){ vec2 q=vec2(p.x+31.,-p.y)*s; vec3 a=texture(uKN,vec3(q,k)).xyz; float t=m*w.y; n+=vec3(a.x*2.-1.,a.y*2.-1.,0.)*t; o+=a.z*t; c+=texture(uKA,vec3(q,k)).rgb*t; } }
+  void rtFace(vec3 p,vec2 w,float s,float k,float m,inout vec3 n,inout vec4 c,inout float o){
+    if(m*w.x>.02){ vec2 q=vec2(p.z,-p.y)*s; vec3 a=texture(uKN,vec3(q,k)).xyz; float t=m*w.x; n+=vec3(0.,a.y*2.-1.,a.x*2.-1.)*t; o+=a.z*t; c+=texture(uKA,vec3(q,k))*t; }
+    if(m*w.y>.02){ vec2 q=vec2(p.x+31.,-p.y)*s; vec3 a=texture(uKN,vec3(q,k)).xyz; float t=m*w.y; n+=vec3(a.x*2.-1.,a.y*2.-1.,0.)*t; o+=a.z*t; c+=texture(uKA,vec3(q,k))*t; } }
   /* the rock picture laid on from the two sides, blended by which way the face looks: x y z slope, w height */
   vec4 rtRock(vec3 p,vec2 w,float s){ vec3 a=texture(uGN,vec3(p.z*s,-p.y*s,3.)).xyz, b=texture(uGN,vec3(p.x*s,-p.y*s,3.)).xyz; a.xy=a.xy*2.-1.; b.xy=b.xy*2.-1.; return vec4(b.x*w.y,a.y*w.x+b.y*w.y,a.x*w.x,a.z*w.x+b.z*w.y); }`;
   /* LAND: this surface may lie on the recorded land. vL.x is metres from the road, vL.y how far the recorded land has taken over (1 everywhere on the far pieces).
    vK is rockiness (plus for red layered rock, minus for grey), snow, and tree cover (minus where aspens may grow) */
   /* kind 0: rock models. 1: ground near the road. 2: far ground. 3: the bowl at Bryce */
   const groundShader = (kind, bowl = 0) => ({
-    uniforms: Object.assign({ uGA, uGN, uTF }, RT.rockU, kind ? RT.landU : {}, kind === 3 ? RT.BOWL.parts[bowl].u : {}),
+    uniforms: Object.assign(
+      { uGA, uGN, uTF, uTN },
+      RT.rockU,
+      kind ? RT.landU : {},
+      kind === 3 ? RT.BOWL.parts[bowl].u : {}
+    ),
     vpars:
       kind === 2
         ? 'attribute float aU,aIn; varying vec2 vL; uniform float uCarD,uNearEnd;'
@@ -755,9 +757,13 @@
       kind === 2
         ? 'vL=vec2(aU,1.); { float ah=-(modelMatrix*vec4(position,1.)).z-uCarD; transformed.y-=aIn*90.*(1.-smoothstep(uNearEnd-160.,uNearEnd+40.,ah)); }'
         : 'vK = aK;' + (kind ? ' vL = aL;' : ''),
-    fpars: `${kind === 2 ? 'const vec3 vK=vec3(0.);' : 'varying vec3 vK;'} ${kind ? 'varying vec2 vL; ' + LAND.pars : ''} ${kind === 3 ? 'uniform sampler2D uBN,uBS;' : ''} uniform highp sampler2DArray uGA,uGN,uTF; vec3 gN,uN; vec3 rtTurf(vec2 p,float k,float m){ vec3 a=texture(uTF,vec3(p/7.,k)).rgb, b=texture(uTF,vec3(vec2(p.x*.8+p.y*.6,p.y*.8-p.x*.6)/9.7+.37,k)).rgb; a=mix(a,b,m); return a*a*4.; } float lSun,lOpen,lGlow; ${ROCKFN}`,
+    fpars: `${kind === 2 ? 'const vec3 vK=vec3(0.);' : 'varying vec3 vK;'} ${kind ? 'varying vec2 vL; ' + LAND.pars : ''} ${kind === 3 ? 'uniform sampler2D uBN,uBS;' : ''} uniform highp sampler2DArray uGA,uGN,uTF,uTN; vec3 gN,uN; ${kind === 1 ? RT.RAIN : ''}
+  vec3 rtTurf(vec2 p,float k,float m){ vec3 a=texture(uTF,vec3(p/7.,k)).rgb, b=texture(uTF,vec3(vec2(p.x*.8+p.y*.6,p.y*.8-p.x*.6)/9.7+.37,k)).rgb; a=mix(a,b,m); return a*a*4.; }
+  /* its shape: which way it leans (east, south) and how rough it is */
+  vec3 rtTurfN(vec2 p,float k,float m){ vec3 a=texture(uTN,vec3(p/7.,k)).rgb, b=texture(uTN,vec3(vec2(p.x*.8+p.y*.6,p.y*.8-p.x*.6)/9.7+.37,k)).rgb; vec2 n=vec2(a.x*2.-1.,1.-a.y*2.),q=vec2(b.x*2.-1.,1.-b.y*2.); return vec3(mix(n,vec2(q.x*.8-q.y*.6,q.y*.8+q.x*.6),m),mix(a.z,b.z,m)); }
+  float lSun,lOpen,lGlow; ${ROCKFN}`,
     fcolor: `
-  vec3 wp=vFogW+cameraPosition; float dist=length(vFogW); gN=vec3(0.); lSun=1.; lOpen=1.; lGlow=0.;
+  vec3 wp=vFogW+cameraPosition; float dist=length(vFogW); gN=vec3(0.); lSun=1.; lOpen=1.; lGlow=0.; gRo=.90; gSp=.7;
   vec4 nA=texture2D(uNoise,wp.xz*.0023); vec4 nB=texture2D(uNoise,wp.xz*.029); vec4 nC=texture2D(uNoise,wp.xz*.23);
   vec3 dc=diffuseColor.rgb; float rk=clamp(abs(vK.x),0.,1.), ly=smoothstep(.02,.3,vK.x), sn=vK.y, cv=min(abs(vK.z),1.), dry=0.;
   float gv=texture2D(uNoise,wp.xz*.0021).g*.62+texture2D(uNoise,wp.xz*.0071).r*.38, gd=rtSs(.50,.66,gv)*step(vK.z,-.001);
@@ -776,23 +782,24 @@
   vec3 gc=dc*(.74+.30*nB.r+.22*nC.g*rtSs(260.,30.,dist)+.12*nA.g);
   /* close by: blades of grass, stones and sand */
   if(dist<260.&&rk*steep<.98){ float nf=(1.-smoothstep(150.,260.,dist))*(1.-rk*steep), mx=smoothstep(.45,.55,nB.r), sh=${kind === 1 ? 'rtSs(9.6,6.4,abs(vL.x)+(nC.r-.5)*3.4+(nB.g-.5)*3.)' : '0.'}; vec2 g=wp.xz*.34; float gw=smoothstep(.55,.86,dc.g/dc.r)*(1.-smoothstep(.30,.47,dc.b/dc.g))*(1.-sh);
-    float sw=max(sh,smoothstep(.40,.60,nB.g+(nC.r-.5)*.3+(.5-smoothstep(.10,.30,dc.r-dc.b))*.35)); vec3 c=vec3(0.),n=vec3(0.); float hs=0.;
-    if(gw<.97){ if(sw<.98){ c=texture(uGA,vec3(g,2.)).rgb*(1.-sw); n=texture(uGN,vec3(g,2.)).xyz*(1.-sw); } if(sw>.02){ vec2 g1=g*.83; c+=texture(uGA,vec3(g1,1.)).rgb*sw; n+=texture(uGN,vec3(g1,1.)).xyz*sw; } hs=n.z; if(sh<.98) c*=mix(vec3(1.),rtTurf(wp.xz,1.,mx),.9*(1.-sh)); }
-    if(gw>.03){ vec2 g2=mat2(.8,.6,-.6,.8)*g*.93; vec3 a=rtTurf(wp.xz,0.,mx)*.5*mix(1.,texture(uGA,vec3(g2,0.)).g*2.,.35),b=texture(uGN,vec3(g2,0.)).xyz; float w=smoothstep(.22,.66,gw+(b.z-.45)*.4-(hs-.5)*.35); c=mix(c,a,w); n=mix(n,b,w); }
-    gc*=mix(vec3(1.),c*2.,nf*.94); gN=vec3(n.x*2.-1.,0.,1.-n.y*2.)*nf*.85; }
+    float sw=max(sh,smoothstep(.40,.60,nB.g+(nC.r-.5)*.3+(.5-smoothstep(.10,.30,dc.r-dc.b))*.35)); vec4 c=vec4(0.),n=vec4(0.); vec3 tn=vec3(0.,0.,.8); float hs=0.,tuft=0.;
+    if(gw<.97){ if(sw<.98){ c=texture(uGA,vec3(g,2.))*(1.-sw); n=texture(uGN,vec3(g,2.))*(1.-sw); } if(sw>.02){ vec2 g1=g*.83; c+=texture(uGA,vec3(g1,1.))*sw; n+=texture(uGN,vec3(g1,1.))*sw; } hs=n.z; if(sh<.98){ vec3 tt=rtTurf(wp.xz,1.,mx); tuft=(1.-smoothstep(.18,.52,dot(tt,vec3(.3,.6,.1))))*(1.-sh); c.rgb*=mix(vec3(1.),tt,.9*(1.-sh)); tn=rtTurfN(wp.xz,1.,mx)*vec3(vec2(1.-sh),1.); c.a=mix(c.a,min(c.a,tn.z),1.-sh); } }
+    if(gw>.03){ vec2 g2=mat2(.8,.6,-.6,.8)*g*.93; vec4 ga=texture(uGA,vec3(g2,0.)),a=vec4(rtTurf(wp.xz,0.,mx)*.5*mix(1.,ga.g*2.,.35),ga.a),b=texture(uGN,vec3(g2,0.)); vec3 t2=rtTurfN(wp.xz,0.,mx); a.a=mix(a.a,t2.z,.6); float w=smoothstep(.22,.66,gw+(b.z-.45)*.4-(hs-.5)*.35); c=mix(c,a,w); n=mix(n,b,w); tn=mix(tn,t2,w); tuft*=1.-w; }
+    gc*=mix(vec3(1.),c.rgb*2.,nf*.94); /* little desert grasses are the colour of straw, whatever colour the soil is */ gc=mix(gc,mix(vec3(.21,.195,.095),vec3(.36,.27,.12),nB.b)*(.62+.8*n.a),tuft*nf*.72);
+    gN=vec3(n.x*2.-1.,0.,1.-n.y*2.)*nf*.85+vec3(tn.x,0.,tn.y)*nf*1.05; gRo=mix(gRo,c.a,nf); gAo=mix(1.,n.a,nf); }
   float y=wp.y+(nA.r-.5)*22.+(nB.g-.5)*2.6;
   float s1=texture2D(uNoise,vec2(y*.0105,.37)).r, s2=texture2D(uNoise,vec2(y*.047,.71)).g, s3=texture2D(uNoise,vec2(y*.15,.13)).r;
   float hr=.5;
   if(rk>.01){
     /* rock: grey broken faces in the mountains, tall jointed walls and ledgy slopes in the red country, banded pink stone around Bryce */
-    vec2 w=abs(uN.xz)+.02; w*=w; w*=w; w/=w.x+w.y; float mt=1.-ly, lp=fract(-wp.z/28000.), pk=ly*rtSs(.462,.474,lp)*rtSs(.624,.612,lp), wall=rtSs(.70,.48,uN.y); vec3 rn=vec3(0.),t=vec3(0.); float op=0.; ${kind === 3 ? '' : 'if(pk>.01) dc=mix(dc,rtPink(wp.y,nB.g)*mix(1.,dot(dc,vec3(.6,.9,.6)),.35),pk*steep*.9*rtSs(3600.,1300.,dist));'}
+    vec2 w=abs(uN.xz)+.02; w*=w; w*=w; w/=w.x+w.y; float mt=1.-ly, lp=fract(-wp.z/28000.), pk=ly*rtSs(.462,.474,lp)*rtSs(.624,.612,lp), wall=rtSs(.70,.48,uN.y); vec3 rn=vec3(0.); vec4 t=vec4(0.); float op=0.; ${kind === 3 ? '' : 'if(pk>.01) dc=mix(dc,rtPink(wp.y,nB.g)*mix(1.,dot(dc,vec3(.6,.9,.6)),.35),pk*steep*.9*rtSs(3600.,1300.,dist));'}
     rtFace(wp,w,1./160.,3.,mt,rn,t,op); rtFace(wp,w,1./128.,0.,(ly-pk)*wall,rn,t,op); rtFace(wp,w,1./64.,1.,(ly-pk)*(1.-wall),rn,t,op); rtFace(wp,w,1./48.,2.,pk,rn,t,op);
-    if(dist<${kind === 2 ? '1400.' : '700.'}){ float nr=rtSs(${kind === 2 ? '1400.,500.' : '700.,120.'},dist)*.55; vec3 n2=vec3(0.),t2=vec3(0.); float o2=0.; rtFace(wp+57.,w,mix(1./23.,1./37.,mt),mt>.5?3.:pk>.5?2.:wall>.5?0.:1.,1.,n2,t2,o2); rn+=n2*nr; t*=mix(vec3(1.),t2*2.,nr); op*=mix(1.,o2*1.25,nr); }
+    if(dist<${kind === 2 ? '1400.' : '700.'}){ float nr=rtSs(${kind === 2 ? '1400.,500.' : '700.,120.'},dist)*.55; vec3 n2=vec3(0.); vec4 t2=vec4(0.); float o2=0.; rtFace(wp+57.,w,mix(1./23.,1./37.,mt),mt>.5?3.:pk>.5?2.:wall>.5?0.:1.,1.,n2,t2,o2); rn+=n2*nr; t.rgb*=mix(vec3(1.),t2.rgb*2.,nr); t.a=mix(t.a,min(t.a,t2.a)+.06,nr); op*=mix(1.,o2*1.25,nr); }
     hr=op; gN=mix(gN,rn*1.15,rk*(.45+.55*steep)); float st=mix((nA.g-.5)*.9,(s1-.5)*1.7+(s2-.5)*.9+(s3-.5)*.5*rtSs(500.,60.,dist),ly);
-    vec3 rc=dc*(1.04+st*.42)*t*2.; rc=mix(rc,rc*mix(vec3(.86,.85,.88),vec3(.90,.76,.70),ly),clamp(-st*1.1,0.,.7)); lOpen*=mix(1.,.35+.75*op,rk);
-    gc=mix(gc,mix(gc,rc,.35+.65*steep),rk); }
+    vec3 rc=dc*(1.04+st*.42)*t.rgb*2.; rc=mix(rc,rc*mix(vec3(.86,.85,.88),vec3(.90,.76,.70),ly),clamp(-st*1.1,0.,.7)); lOpen*=mix(1.,.35+.75*op,rk);
+    gc=mix(gc,mix(gc,rc,.35+.65*steep),rk); gRo=mix(gRo,t.a,rk*(.35+.65*steep)); gSp=mix(gSp,1.,rk); }
   /* snow lies on the gentler faces, fills the gullies and thins out lower down */
-  if(sn>.01){ vec3 tN=normalize(uN+gN*.45); float snw=smoothstep(.36,.60,sn*1.22+(nB.g-.5)*.40+(nA.g-.5)*.18+(.5-hr)*.60)*smoothstep(.42,.68,tN.y+(.5-hr)*.36+(nC.r-.5)*.10*rtSs(700.,200.,dist)); gc=mix(gc,vec3(.83,.88,.97),snw); gN*=1.-.62*snw; }
+  if(sn>.01){ vec3 tN=normalize(uN+gN*.45); float snw=smoothstep(.36,.60,sn*1.22+(nB.g-.5)*.40+(nA.g-.5)*.18+(.5-hr)*.60)*smoothstep(.42,.68,tN.y+(.5-hr)*.36+(nC.r-.5)*.10*rtSs(700.,200.,dist)); gc=mix(gc,vec3(.83,.88,.97),snw); gN*=1.-.62*snw; gRo=mix(gRo,.48+.3*nC.b,snw); gSp=mix(gSp,1.,snw); gGl=snw*.6; }
   /* woods: leaf litter underfoot, and past the last single trees whole hillsides of them, each tree gold or green on its own */
   if(cv>.01){ float tr=texture2D(uNoise,wp.xz*.052+vec2(wp.y*.01)).b, far=smoothstep(250.,480.,dist);
     vec3 leaf=mix(vec3(.50,.29,.05),vec3(.40,.17,.04),smoothstep(.35,.8,nB.r)); vec3 fl=mix(gc,leaf*(.55+.9*nC.g),gd*.75)*(.42+1.1*tr); float ck=cv;
@@ -807,14 +814,15 @@
       vec3 n=mix(textureGrad(uWN,vec3(p2,k2),gx,gy).rgb,textureGrad(uWN,vec3(p,1.),gx,gy).rgb,ag); float here=smoothstep(-wd,wd,cv*1.22-t.a-.10);
       n.xy=n.xy*2.-1.; float nz=sqrt(max(.05,1.-dot(n.xy,n.xy))); vec3 tN=vec3(rt.x*n.x-fw.x*nz,n.y,rt.y*n.x-fw.y*nz);
       vec3 c=t.rgb*t.rgb; c*=mix(vec3(.80,.88,.84)*(.80+.44*nB.r),mix(vec3(1.20,1.08,.95),vec3(1.25,.80,.55),smoothstep(.50,.74,nA.g+(nB.g-.5)*.4))*(.86+.30*nB.r),ag); c*=.20+.98*n.z;
-      fl=mix(fl,c,far); ck=mix(cv,here,far); gN=mix(gN,mix(tN-uN,vec3(0.),.32),far*here); lGlow=ag*far*here; }`
+      fl=mix(fl,c,far); ck=mix(cv,here,far); gN=mix(gN,mix(tN-uN,vec3(0.),.32),far*here); lGlow=ag*far*here; gRo=mix(gRo,.78,far*here); }`
         : ''
     }
-    gc=mix(gc,fl,ck); }
+    gc=mix(gc,fl,ck); gAo*=mix(1.,.55+.45*tr,ck*(1.-far)); }
+  ${kind === 1 ? '/* rain soaks the verge: darker, and the stones shine */\n  { float wt=rtWet(wp.z); if(wt>.01){ wt*=rtSs(26.,7.,abs(vL.x)+(nC.r-.5)*6.); gc*=mix(1.,.62,wt); gRo=mix(gRo,max(gRo*.8,.52),wt); gSp=mix(gSp,1.,wt); } }' : ''}
   diffuseColor.rgb=gc;`,
     fnormal: `
   { vec3 q=normalize(uN+gN); q=normalize(q+(vec3(nB.r,nC.r,nB.g)-.5)*.16*(1.-lGlow)); normal=normalize((viewMatrix*vec4(q,0.)).xyz); }`,
-    flight: `reflectedLight.directDiffuse*=lSun; reflectedLight.indirectDiffuse*=.24+.76*lOpen;`,
+    flight: `reflectedLight.directDiffuse*=lSun; gSh*=lSun; gAo*=lOpen; reflectedLight.indirectDiffuse*=(.24+.76*lOpen)*(.3+.7*gAo/max(lOpen,.05));`,
     fend: `if(lGlow>.01) outgoingLight+=diffuseColor.rgb*uGlow*pow(max(dot(normalize(vFogW),uSun),0.),3.)*lGlow*lSun*.9;`
   });
   const GROUND = groundShader(0),
@@ -828,31 +836,44 @@
     vpars: 'attribute vec4 aR; varying vec4 vR;',
     vmain: 'vR = aR;',
     uniforms: { uGA, uGN, uRD },
-    fpars: `varying vec4 vR; uniform highp sampler2DArray uGA,uGN; uniform sampler2D uRD; vec3 gN; float rtLine(float x,float w){float f=fwidth(x);return clamp((w-abs(x))/f+.5,0.,1.)*min(1.,2.4*w/f);}`,
+    fpars: `${RT.RAIN}
+${RT.MIRROR}
+varying vec4 vR; uniform highp sampler2DArray uGA,uGN; uniform sampler2D uRD; vec3 gN; float gDamp,gPool,gEd; float rtLine(float x,float w){float f=fwidth(x);return clamp((w-abs(x))/f+.5,0.,1.)*min(1.,2.4*w/f);}`,
     fcolor: `
   float u=vR.x,s=vR.y; float dist=length(vFogW); float dk=rtSs(180.,20.,dist);
   vec4 a1=texture2D(uNoise,vec2(u*.09,s*.045)), a2=texture2D(uNoise,vec2(u*.7,s*.7)), a3=texture2D(uNoise,vec2(u*.02,s*.0045));
-  vec3 dust=diffuseColor.rgb; gN=vec3(0.); vec3 tA=vec3(.5),tG=vec3(.5); float gh=.4; vec2 gq=vec2(u,s)*.31; float on=abs(u);
+  vec3 dust=diffuseColor.rgb; gN=vec3(0.); vec4 tA=vec4(.5,.5,.5,.70),tG=vec4(.5,.5,.5,.85); float gh=.4; vec2 gq=vec2(u,s)*.31; float on=abs(u);
   if(dk>.01&&on>3.9){ gh=mix(gh,texture(uGN,vec3(gq,1.)).z,dk); }
   /* the edge crumbles: stones lie over the tar where they are tall enough */
   float e0=on+(a1.b-.5)*.62+(a2.r-.5)*.26-4.5+(gh-.4)*.9*dk, ed=smoothstep(-.10,.10,e0);
-  if(dk>.01){ if(ed<.99){ vec2 q=vec2(u,s)*.625; tA=mix(tA,texture(uGA,vec3(q,5.)).rgb,dk); vec2 n=texture(uGN,vec3(q,5.)).xy*2.-1.; gN=vec3(n.x,0.,n.y)*(1.-ed)*dk*.7; } if(ed>.01){ tG=mix(tG,texture(uGA,vec3(gq,1.)).rgb,dk); vec2 n=texture(uGN,vec3(gq,1.)).xy*2.-1.; gN+=vec3(n.x,0.,n.y)*ed*dk*.9; } }
+  if(dk>.01){ if(ed<.99){ vec2 q=vec2(u,s)*.625; tA=mix(tA,texture(uGA,vec3(q,5.)),dk); vec4 n=texture(uGN,vec3(q,5.)); n.xy=n.xy*2.-1.; gN=vec3(n.x,0.,-n.y)*(1.-ed)*dk*.7; gAo=mix(1.,n.a,dk*(1.-ed)); } if(ed>.01){ tG=mix(tG,texture(uGA,vec3(gq,1.)),dk); vec4 n=texture(uGN,vec3(gq,1.)); n.xy=n.xy*2.-1.; gN+=vec3(n.x,0.,-n.y)*ed*dk*.9; gAo*=mix(1.,n.a,dk*ed); } }
   /* each length of the painted strip is laid one of four ways round, and some are more cracked than others, so it is a long time before the same stretch comes back */
-  float sk=s/76.25; vec3 sh=fract(sin((floor(sk)+vec3(1.,31.,67.))*12.9898)*43758.5453); vec2 sg=vec2(u/9.6,sk); vec2 rd=textureGrad(uRD,vec2(clamp(u*(step(.5,sh.x)*2.-1.)/9.6+.5,.003,.997),sh.y>.5?fract(sk):1.-fract(sk)),dFdx(sg),dFdy(sg)).rg;
-  vec3 asph=mix(vec3(.105,.108,.116),vec3(.205,.194,.182),vR.z)*(.95+.07*a3.r+.03*a1.g)*(1.+(rd.y-.5)*1.7)*mix(vec3(1.),tA*2.,.62);
+  float sk=s/76.25; vec3 sh=fract(sin((floor(sk)+vec3(1.,31.,67.))*12.9898)*43758.5453); vec2 sg=vec2(u/9.6,sk); vec3 rd=textureGrad(uRD,vec2(clamp(u*(step(.5,sh.x)*2.-1.)/9.6+.5,.003,.997),sh.y>.5?fract(sk):1.-fract(sk)),dFdx(sg),dFdy(sg)).rgb;
+  vec3 asph=mix(vec3(.108,.106,.106),vec3(.205,.193,.178),vR.z)*(.95+.07*a3.r+.03*a1.g)*(1.+(rd.y-.5)*1.7)*mix(vec3(1.),tA.rgb*2.,.62);
+  gRo=clamp(tA.a+(rd.y-.5)*.9,.3,.95); gSp=1.;
   float solid=smoothstep(.45,.55,vR.w); float dash=step(mod(s,12.),3.4);
   float yl=max(rtLine(u-.16,.055)*mix(dash,1.,solid),rtLine(u+.16,.055)*solid);
   float wear=(.70+.45*smoothstep(.25,.6,a1.g+a2.b*.3))*(.70+.60*tA.g)*(.55+.9*rd.y);
-  asph=mix(asph,vec3(.78,.50,.05),clamp(yl*wear,0.,1.)*.94);
-  float wh=rtLine(on-3.62,.06); asph=mix(asph,vec3(.74,.74,.70),clamp(wh*wear,0.,1.)*.92);
+  float pt=clamp(yl*wear,0.,1.)*.94; asph=mix(asph,vec3(.78,.50,.05),pt);
+  float wh=rtLine(on-3.62,.06); float pw=clamp(wh*wear,0.,1.)*.92; asph=mix(asph,vec3(.74,.74,.70),pw); pt=max(pt,pw); gRo=mix(gRo,.55,pt); gRt=pt*1.6; /* glass beads in the paint */
   /* cracks, most of them filled with tar */
   float cd=rd.x*rd.x*.32-.02,cf=max(fwidth(cd),.003),ck=clamp((.024-cd)/cf+.5,0.,1.)*min(1.,.052/cf); float jt=rtLine((fract(sk+.5)-.5)*76.25+(a2.g-.5)*.10,.016)*.7;
-  asph=mix(asph,vec3(.026,.025,.026)+.02*a2.b,max(ck*smoothstep(-.15,.75,sh.z),jt)*mix(.42,.86,vR.z)*(.8+.4*a1.r));
-  vec3 grv=dust*(.72+.34*a2.b+.22*a1.r)*tG*2.; float drift=smoothstep(3.1,4.6,on+(a3.g-.5)*2.2)*.55;
-  diffuseColor.rgb=mix(mix(asph,dust*.8*mix(1.,tG.g*2.,.5),drift*vR.z),grv,ed);`,
-    fnormal: `normal=normalize(normal+(texture2D(uNoise,vR.xy*.5).rgb-.5)*.035+(viewMatrix*vec4(gN,0.)).xyz);`,
-    /* a low sun lies along the road as a soft sheen */
-    fend: `{ vec3 vd=normalize(vFogW); vec3 rf=reflect(vd,vec3(0.,1.,0.)); float g=pow(max(dot(rf,uSun),0.),22.); outgoingLight+=uGlow*g*.55*(1.-ed)*pow(clamp(1.+vd.y,0.,1.),6.); outgoingLight+=rtHaze(rf)*pow(clamp(1.+vd.y,0.,1.),9.)*.22*(1.-ed); }`
+  float tr=max(ck*smoothstep(-.15,.75,sh.z),jt)*mix(.42,.86,vR.z)*(.8+.4*a1.r); asph=mix(asph,vec3(.026,.025,.026)+.02*a2.b,tr); gRo=mix(gRo,.34,clamp(tr,0.,1.)); gN*=1.-.7*clamp(tr,0.,1.);
+  vec3 grv=dust*(.72+.34*a2.b+.22*a1.r)*tG.rgb*2.; float drift=smoothstep(3.1,4.6,on+(a3.g-.5)*2.2)*.55;
+  gRo=mix(mix(gRo,.92,drift*vR.z),tG.a,ed); gEd=ed; gDamp=gPool=0.;
+  diffuseColor.rgb=mix(mix(asph,dust*.8*mix(1.,tG.g*2.,.5),drift*vR.z),grv,ed);
+  /* after rain: dark damp asphalt, and pools where the road dips. The farther you look the more they run together */
+  { float wt=rtWet(vFogW.z+cameraPosition.z); if(wt>.01){ float lv=.86-.33*wt,dp=rd.z+(a2.r-.5)*.05+(gh-.4)*.12*ed,sf=.012+fwidth(rd.z)*.7; gPool=smoothstep(lv-sf,lv+sf,dp)*(1.-ed*.55)*min(1.,wt*2.); gDamp=min(1.,wt*1.6)*mix(1.,.55+.45*smoothstep(lv-.34,lv-.04,dp),.55)*(1.-.45*ed);
+    diffuseColor.rgb*=mix(1.,.46,gDamp); diffuseColor.rgb=mix(diffuseColor.rgb,diffuseColor.rgb*vec3(.72,.74,.78),gPool); gRo=mix(mix(gRo,.40,gDamp),.09,gPool); gN*=1.-.35*gDamp-.63*gPool; gRt*=1.-.8*gPool; gAo=mix(gAo,1.,gPool); } }`,
+    fnormal: `normal=normalize(normal+(texture2D(uNoise,vR.xy*.5).rgb-.5)*.035*(1.-gPool)+(viewMatrix*vec4(gN,0.)).xyz);`,
+    flight: 'gSh*=1.-.8*uNight*gDamp; /* the pools show the moon itself */',
+    fend: `{ vec3 vd=normalize(vFogW),up=inverseTransformDirection(normalize(vNormal),viewMatrix),rf=reflect(vd,up); float gz=clamp(1.+dot(vd,up),0.,1.),g2=gz*gz,g4=g2*g2;
+    /* a low sun lies along a dry road as a soft sheen */
+    float dry=(1.-gEd)*(1.-gDamp); outgoingLight+=(uGlow*pow(max(dot(rf,uSun),0.),22.)*.40*g4*g2+rtHaze(rf)*g4*g4*.16)*dry;
+    /* the film of water on top shows the world upside down: clear in the pools, broken up by the stones where it is only damp */
+    if(gDamp>.01){ float D=length(vFogW); vec3 wn=inverseTransformDirection(normal,viewMatrix)-up; vec2 bump=vec2(dot(wn,normalize(vec3(-vd.z,0.,vd.x))),0.); vec3 rp=texture2D(uNoise,vR.xy*.33+uTime*.02).rgb-.5; bump+=rp.xy*.012*gPool;
+      float bl=mix(mix(.62,.40,g4),.03,gPool); vec3 sk=rtSky(normalize(vec3(rf.x,abs(rf.y)+.03,rf.z))); if(uMirK.w>.001) sk=mix(sk,rtMirror(vFogW+cameraPosition,(bump*.10+vec2(0.,dot(wn,vd)*-.22))*rtSs(140.,10.,D),bl),uMirK.w);
+      float fr=(.022+.978*g4*gz)*mix(.82,1.,gPool)*mix(.62,1.,max(gPool,g4)); outgoingLight=outgoingLight*(1.-fr*gDamp)+sk*sk*fr*gDamp*1.12; } }`
   });
 
   /* ---------- near ground, one piece per 128 m ---------- */
@@ -916,7 +937,7 @@
       g.setIndex(groundIndex);
       r.setIndex(roadIndex);
       this.mesh = new T.Mesh(g, ground);
-      this.road = new T.Mesh(r, road);
+      this.road = RT.unseen(new T.Mesh(r, road));
       this.mesh.receiveShadow = this.road.receiveShadow = true;
       this.mesh.castShadow = false;
       this.group = new T.Group();

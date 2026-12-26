@@ -1,7 +1,7 @@
 #!/bin/sh
 # remake.sh: makes the game's models and pictures again, from nothing but the scripts in this folder.
 # usage: sh tools/remake.sh all
-#    or: sh tools/remake.sh land cliffs ground clouds trees woods turf cars inside trains stills   (any of these, in this order)
+#    or: sh tools/remake.sh land cliffs ground stuff clouds trees woods turf cars inside trains stills   (any, in this order)
 # The results go straight into models/, tex/ and img/. Everything that is only needed on the way stays in tools/out.
 set -e
 cd "$(dirname "$0")/.."
@@ -21,15 +21,20 @@ land() { # 28 km of country and the bowl at Bryce: tex/land*.webp, tex/bryce*.we
   build tools/bryce/bryce.c hoodoos && $OUT/hoodoos
   $PY tools/bryce/pack.py
 }
-cliffs() { # four rock faces: tex/rocks.webp, tex/rocksn.webp
+cliffs() { # four rock faces, each with its color, slope and shine: tex/rocks*.webp
   mkdir -p $OUT/cliffs
   build tools/cliffs/cliffs.c rockfaces && $OUT/rockfaces
   $PY tools/cliffs/pack.py
 }
-ground() { # grass, gravel, sand, rock and the road seen from up close: tex/ground*.webp, tex/road.webp
+ground() { # grass, gravel, sand, rock and the road seen from up close: tex/ground*.webp, tex/road*.webp
   build tools/ground/erode.c erode
   $PY tools/ground/ground.py
   $PY tools/ground/road.py
+}
+stuff() { # twelve materials that people make, from leather to steel: tex/stuff*.webp
+  mkdir -p $OUT/stuff
+  build tools/stuff/stuff.c stuffs && $OUT/stuffs
+  $PY tools/stuff/pack.py
 }
 clouds() { # clouds, high clouds, Milky Way and moon: tex/clouds*.webp, tex/cirrus.webp, tex/galaxy.webp, tex/moon.webp
   mkdir -p $OUT/clouds
@@ -59,7 +64,7 @@ woods() { # whole hillsides of trees: tex/woods*.webp
   $BLENDER tools/blender/wood.py
   $BLENDER tools/blender/pack.py woods
 }
-turf() { # meadow, desert scrub and fallen leaves from above: tex/turf.webp
+turf() { # meadow, desert scrub and fallen leaves from above: tex/turf.webp, tex/turfn.webp
   $BLENDER tools/blender/turf.py
   $BLENDER tools/blender/pack.py turf
 }
@@ -79,5 +84,5 @@ stills() { # the pictures the start screen shows while the road loads, and the o
 }
 
 [ $# -gt 0 ] || { sed -n '2,5s/^# //p' "$0"; exit 1; }
-[ "$1" != all ] || set -- land cliffs ground clouds trees woods turf cars inside trains stills
+[ "$1" != all ] || set -- land cliffs ground stuff clouds trees woods turf cars inside trains stills
 for step in "$@"; do echo "== $step"; "$step"; done

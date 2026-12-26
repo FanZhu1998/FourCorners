@@ -114,48 +114,61 @@
     solid = g => new T.Mesh(g, built);
 
   /* ---------- water ---------- */
-  const mirror = { rt: null, mat: new T.Matrix4(), cam: new T.PerspectiveCamera(), on: false, y: 0 };
-  /* walls: colour and height of rock standing beside the water, so it shows in the water too */
-  const water = (deep, amp, flow, mir, wall, shore) =>
+  /* walls: colour and height of rock standing beside the water, so it shows in the water even while mirror.js is busy with another surface */
+  const water = (deep, amp, flow, wall, shore, low = 0.06) =>
     new T.ShaderMaterial({
-      defines: Object.assign({}, mir ? { MIRROR: 1 } : {}, shore ? { SHORE: 1 } : {}),
+      defines: shore ? { SHORE: 1 } : {},
       uniforms: Object.assign(
         {
           uDeep: { value: new T.Vector3(...RT.srgb(deep)) },
           uAmp: { value: amp },
           uFlow: { value: new T.Vector2(...flow) },
-          tM: { value: null },
-          uM: { value: mirror.mat },
-          uMix: { value: 1 },
+          uMix: { value: 0 },
+          uLow: { value: low } /* how much it mirrors when you look straight down on it */,
+          uSunL: { value: new T.Vector3() },
           uWall: { value: new T.Vector4(...(wall || [0, 0, 0, 0])) }
         },
         U
       ),
       vertexShader:
-        'varying vec3 vFogW; varying vec4 vM; uniform mat4 uM; attribute float aS; varying float vS; void main(){ vS=aS; vec4 w=modelMatrix*vec4(position,1.); vec4 mv=viewMatrix*w; vFogW=mv.xyz*mat3(viewMatrix); vM=uM*w; gl_Position=projectionMatrix*mv; }',
+        'varying vec3 vFogW; attribute float aS; varying float vS; void main(){ vS=aS; vec4 mv=viewMatrix*modelMatrix*vec4(position,1.); vFogW=mv.xyz*mat3(viewMatrix); gl_Position=projectionMatrix*mv; }',
       fragmentShader:
         ATMOS +
-        `varying vec3 vFogW; varying vec4 vM; varying float vS; uniform vec3 uDeep; uniform float uAmp,uMix; uniform vec4 uWall; uniform vec2 uFlow; uniform sampler2D tM;
+        RT.MIRROR +
+        `varying vec3 vFogW; varying float vS; uniform vec3 uDeep,uSunL; uniform float uAmp,uMix,uLow; uniform vec4 uWall; uniform vec2 uFlow;
   void main(){ vec3 wp=vFogW+cameraPosition,V=normalize(vFogW); float d=length(vFogW);
     vec3 a=texture2D(uNoise,wp.xz*.041+uFlow*uTime*.011).rgb-.5,b=texture2D(uNoise,wp.xz*.17-uFlow.yx*uTime*.017).rgb-.5,c=texture2D(uNoise,wp.xz*.53+uFlow*uTime*.05).rgb-.5;
-    vec2 n=(a.rg+b.gb*.8+c.rb*.5*rtSs(220.,20.,d))*uAmp; vec3 N=normalize(vec3(n.x,1.,n.y)); vec3 R=reflect(V,N); R.y=abs(R.y)+.01; R=normalize(R); vec3 sk=rtSky(R);
-    if(uWall.w>0.){ float sd=abs(R.x)/max(length(R.xz),.001), ht=uWall.w*(.42+.58*sd), wl=(1.-smoothstep(ht-.24,ht+.16,R.y+(texture2D(uNoise,wp.xz*vec2(.62,.10)+vec2(0.,uTime*.09)).g-.5)*.55*rtSs(420.,20.,d)))*(.26+.34*sd); float st=texture2D(uNoise,vec2(R.y*1.9+a.r*.2,.37)).r; vec3 lit=mix(vec3(.34,.30,.44),vec3(1.12,.98,.84),clamp(.30+.70*max(uSun.y,0.)+.35*max(-uSun.x*sign(R.x),0.),0.,1.))*(1.-.80*uNight); sk=mix(sk,uWall.rgb*lit*(.66+.60*st),wl*.94); }
-    #ifdef MIRROR
-      vec3 mr=texture2D(tM,vM.xy/vM.w+n*.10*vec2(.5,1.)).rgb; sk=mix(sk,mr,uMix);
+    float fine=rtSs(220.,20.,d); vec2 n=(a.rg+b.gb*.8+c.rb*.5*fine)*uAmp; vec3 N=normalize(vec3(n.x,1.,n.y)); vec3 R=reflect(V,N); R.y=abs(R.y)+.01; R=normalize(R); vec3 sk=rtSky(R);
+    if(uWall.w>0.&&uMix<.999){ float sd=abs(R.x)/max(length(R.xz),.001), ht=uWall.w*(.42+.58*sd), wl=(1.-smoothstep(ht-.24,ht+.16,R.y+(texture2D(uNoise,wp.xz*vec2(.62,.10)+vec2(0.,uTime*.09)).g-.5)*.55*rtSs(420.,20.,d)))*(.26+.34*sd); float st=texture2D(uNoise,vec2(R.y*1.9+a.r*.2,.37)).r; vec3 lit=mix(vec3(.34,.30,.44),vec3(1.12,.98,.84),clamp(.30+.70*max(uSun.y,0.)+.35*max(-uSun.x*sign(R.x),0.),0.,1.))*(1.-.80*uNight); sk=mix(sk,uWall.rgb*lit*(.66+.60*st),wl*.94); }
+    if(uMix>.001) sk=mix(sk,rtMirror(wp,n*.10*vec2(.5,1.),clamp(uAmp*2.4-.13,0.,.2)),uMix);
+    float nv=clamp(dot(-V,N),0.,1.),f=mix(uLow,1.,pow(1.-nv,2.8)); vec3 ov=uMid*.55+uHor*.45;
+    #ifdef SHORE /* full of silt and algae, this river keeps its green under any sky */
+      ov=mix(vec3(dot(ov,vec3(.3,.6,.1))),ov,.3);
     #endif
-    float f=mix(.10,1.,pow(clamp(1.-dot(-V,N),0.,1.),2.6)); vec3 dp=uDeep*(uMid*.55+uHor*.45)*1.15*(1.-.55*uNight)*(.80+.40*texture2D(uNoise,wp.xz*vec2(.0045,.0062)+uFlow*uTime*.0008).r);
+    vec3 dp=uDeep*ov*1.15*(1.-.55*uNight)*(.80+.40*texture2D(uNoise,wp.xz*vec2(.0045,.0062)+uFlow*uTime*.0008).r);
     #ifdef SHORE /* pale and sandy at the edges, deep green in the channel */
       float sh=smoothstep(.52,1.06,vS+a.r*.16+b.g*.05); dp=mix(dp*vec3(.62,.86,1.02),vec3(.50,.60,.36)*(uMid*.45+uHor*.55)*(1.-.6*uNight),sh*sh); dp*=.86+.30*texture2D(uNoise,wp.xz*.012+uFlow*uTime*.002).g;
     #endif
-    vec3 q=mix(dp,sk,f*.93); float gl=pow(max(dot(normalize(R),uSun),0.),180.); q+=vec3(1.,.9,.7)*gl*1.1*(1.-uNight);
+    vec3 q=mix(dp,sk,f*.95);
+    /* every ripple that happens to lean the right way throws the whole sun at you */
+    vec3 gn=normalize(vec3(n.x*1.6+c.g*.16*fine,1.,n.y*1.6+c.r*.16*fine)); float gt=rtFacets(gn,-V,uSun,mix(.10,.22,rtSs(40.,900.,d)))*max(dot(gn,uSun),0.)*(.02+.98*pow(1.-clamp(dot(-V,normalize(uSun-V)),0.,1.),5.)); q=sqrt(q*q+uSunL*min(gt,40.));
     /* small bright ripples running with the current */
-    { float rp=texture2D(uNoise,wp.xz*vec2(.9,.22)+uFlow.yx*uTime*vec2(.02,.045)).b*texture2D(uNoise,wp.xz*vec2(.37,.09)-uFlow.yx*uTime*vec2(.01,.03)+.4).g; q+=sk*smoothstep(.36,.52,rp)*.34*rtSs(320.,30.,d)*(uAmp*9.); }
+    { float rp=texture2D(uNoise,wp.xz*vec2(.9,.22)+uFlow.yx*uTime*vec2(.02,.045)).b*texture2D(uNoise,wp.xz*vec2(.37,.09)-uFlow.yx*uTime*vec2(.01,.03)+.4).g; q+=sk*smoothstep(.36,.52,rp)*.30*rtSs(320.,30.,d)*(uAmp*9.); }
     gl_FragColor=vec4(rtFog(q,vFogW),1.); }`
     });
-  /* the lake is a true mirror: the world is drawn a second time from under the surface */
-  const lakeMat = water(0x27545c, 0.055, [0.5, 0.3], true),
-    riverMat = water(0x3d7a78, 0.085, [0, 2.2], false, [0.74, 0.4, 0.24, 0.5]),
-    gorgeMat = water(0x1f6f66, 0.07, [0.4, 1], false, [0.8, 0.42, 0.26, 0.85], true);
+  const lakeMat = water(0x27545c, 0.055, [0.5, 0.3]),
+    riverMat = water(0x3d7a78, 0.085, [0, 2.2], [0.74, 0.4, 0.24, 0.5]),
+    gorgeMat = water(0x0e7c67, 0.06, [0.4, 1], [0.8, 0.42, 0.26, 0.85], true, 0.075),
+    waters = [lakeMat, riverMat, gorgeMat];
+  /* sunlight for the glitter */
+  RT.tickWater = () => {
+    const s = RT.sky.sun,
+      k = s.intensity * (U.uSun.value.y > -0.03 ? 1 - U.uNight.value : 0);
+    for (const w of waters) w.uniforms.uSunL.value.set(s.color.r * k, s.color.g * k, s.color.b * k);
+  };
+  let lake = null,
+    bend = null;
+  const rivers = [];
   {
     const L = RT.LAKE;
     add(
@@ -167,7 +180,7 @@
         g.rotateX(-Math.PI / 2);
         const o = new T.Mesh(g, lakeMat);
         o.name = 'lake';
-        mirror.obj = o;
+        lake = o;
         return o;
       },
       {
@@ -175,7 +188,6 @@
         back: 700,
         at: (o, D) => {
           const y = RT.lakeY(D);
-          mirror.y = y;
           const x = (roadX(D - 150) + roadX(D) + roadX(D + 150)) / 3;
           o.position.set(x + L.u, y, -D);
           o.scale.set(L.ru * 1.42, 1, L.rd * 1.36);
@@ -185,70 +197,69 @@
       }
     );
   }
-  const RP = new T.Vector3(),
-    CP = new T.Vector3(),
-    RM = new T.Matrix4(),
-    VW = new T.Vector3(),
-    LA = new T.Vector3(),
-    TG = new T.Vector3(),
-    NN = new T.Vector3(0, 1, 0),
-    PL = new T.Plane(),
-    CL4 = new T.Vector4(),
-    Q4 = new T.Vector4();
-  RT.renderMirror = (R, sc, cam, size) => {
-    const o = mirror.obj;
-    if (!o || !o.visible || cam.position.y < mirror.y + 0.2) return false;
-    const dist = Math.hypot(cam.position.x - o.position.x, cam.position.z - o.position.z);
-    lakeMat.uniforms.uMix.value = ss(900, 620, dist);
-    if (dist > 900) return false;
-    if (!mirror.rt) {
-      mirror.rt = new T.WebGLRenderTarget(size, size, { samples: 0 });
-      lakeMat.uniforms.tM.value = mirror.rt.texture;
+  RT.mirror.add({
+    name: 'lake',
+    own: () => [lake],
+    see: (cam, P, N) => {
+      if (!lake || !lake.visible || cam.position.y < lake.position.y + 0.2) return 0;
+      const far = Math.hypot(cam.position.x - lake.position.x, cam.position.z - lake.position.z);
+      P.copy(lake.position);
+      N.set(0, 1, 0);
+      return ss(900, 620, far);
+    },
+    show: k => (lakeMat.uniforms.uMix.value = k),
+    rim: line => {
+      const l = [];
+      for (let i = 0; i <= 24; i++) {
+        const a = (i / 24) * TAU;
+        l.push([
+          lake.position.x + Math.cos(a) * lake.scale.x,
+          lake.position.y,
+          lake.position.z + Math.sin(a) * lake.scale.z
+        ]);
+      }
+      line(l);
     }
-    RP.setFromMatrixPosition(o.matrixWorld);
-    CP.setFromMatrixPosition(cam.matrixWorld);
-    RM.extractRotation(cam.matrixWorld);
-    VW.subVectors(RP, CP);
-    VW.reflect(NN).negate();
-    VW.add(RP);
-    LA.set(0, 0, -1).applyMatrix4(RM).add(CP);
-    TG.subVectors(RP, LA).reflect(NN).negate().add(RP);
-    const v = mirror.cam;
-    v.position.copy(VW);
-    v.up.set(0, 1, 0).applyMatrix4(RM).reflect(NN);
-    v.lookAt(TG);
-    v.near = cam.near;
-    v.far = cam.far;
-    v.updateMatrixWorld();
-    v.projectionMatrix.copy(cam.projectionMatrix);
-    mirror.mat
-      .set(0.5, 0, 0, 0.5, 0, 0.5, 0, 0.5, 0, 0, 0.5, 0.5, 0, 0, 0, 1)
-      .multiply(v.projectionMatrix)
-      .multiply(v.matrixWorldInverse);
-    PL.setFromNormalAndCoplanarPoint(NN, RP).applyMatrix4(v.matrixWorldInverse);
-    CL4.set(PL.normal.x, PL.normal.y, PL.normal.z, PL.constant);
-    const e = v.projectionMatrix.elements;
-    Q4.set((Math.sign(CL4.x) + e[8]) / e[0], (Math.sign(CL4.y) + e[9]) / e[5], -1, (1 + e[10]) / e[14]);
-    CL4.multiplyScalar(2 / CL4.dot(Q4));
-    e[2] = CL4.x;
-    e[6] = CL4.y;
-    e[10] = CL4.z + 1;
-    e[14] = CL4.w;
-    v.projectionMatrixInverse.copy(v.projectionMatrix).invert();
-    o.visible = false;
-    if (RT.trainRoot) RT.trainRoot.visible = false;
-    const sh = R.shadowMap.autoUpdate;
-    R.shadowMap.autoUpdate = false;
-    const old = R.getRenderTarget();
-    R.setRenderTarget(mirror.rt);
-    R.clear();
-    R.render(sc, v);
-    R.setRenderTarget(old);
-    R.shadowMap.autoUpdate = sh;
-    o.visible = true;
-    if (RT.trainRoot) RT.trainRoot.visible = true;
-    return true;
-  };
+  });
+  /* the river runs downhill beside the road, so its mirror leans with it */
+  RT.mirror.add({
+    name: 'river',
+    own: () => rivers,
+    see: (cam, P, N) => {
+      const d = RT.car.d,
+        q = m(d);
+      if (RT.fx.level < 2 || q < 8380 || q > 13160) return 0;
+      const e = d + 45,
+        s = (roadY(e + 60) - roadY(e - 60)) / 120,
+        th = roadT(e);
+      P.set(roadX(e), roadY(e) - 5, -e);
+      N.set(-Math.sin(th) * s, 1, Math.cos(th) * s).normalize();
+      return cam.position.y > P.y + 1 ? 0.7 * ss(8380, 8480, q) * ss(13160, 13060, q) : 0;
+    },
+    show: k => (riverMat.uniforms.uMix.value = k > 0 ? Math.min(1, k / 0.7) : 0),
+    rim: (line, cam) => {
+      for (const u of [-14, -88]) {
+        const l = [];
+        for (const e of [-900, -400, -200, -100, -50, -25, -10, 0, 10, 25, 50, 100, 200, 400, 700, 1100, 1600]) {
+          const d = -cam.position.z + e;
+          l.push([worldX(d, u), roadY(d) - 5, -d]);
+        }
+        line(l);
+      }
+    }
+  });
+  RT.mirror.add({
+    name: 'gorge',
+    own: () => [bend],
+    see: (cam, P, N) => {
+      const v = RT.camState.vista;
+      if (RT.fx.level < 2 || !bend || !bend.parent || !v || v.stop.id !== 'horseshoe') return 0;
+      P.setFromMatrixPosition(bend.matrixWorld);
+      N.set(0, 1, 0);
+      return 0.95;
+    },
+    show: k => (gorgeMat.uniforms.uMix.value = k)
+  });
 
   /* a river ribbon that follows the left side of the canyon road, in lengths */
   const ribbon = (at, n, w, mat) => {
@@ -277,6 +288,7 @@
         const g = new T.PlaneGeometry(1, 1, 1, 32),
           o = new T.Mesh(g, riverMat);
         o.name = 'river';
+        rivers.push(o);
         return o;
       },
       {
@@ -760,6 +772,7 @@
                 w.setAttribute('aS', new T.BufferAttribute(S, 1));
               }
               const wm = new T.Mesh(w, gorgeMat);
+              bend = wm;
               wm.position.set(BEND_CUT + 410, y0 + 1.1 - DEP + 0.6, 0);
               wm.updateMatrix();
               wm.matrixAutoUpdate = false;
@@ -2250,11 +2263,13 @@
     signTex.anisotropy = 8;
     signTex.generateMipmaps = true;
     signTex.minFilter = T.LinearMipmapLinearFilter;
-    signMat = RT.lit('sign', { vc: false, map: signTex, side: T.DoubleSide, alphaTest: 0.5 });
+    /* road signs are covered in tiny prisms that throw headlight straight back */
+    signMat = RT.lit('sign', { vc: false, map: signTex, side: T.DoubleSide, alphaTest: 0.5, ro: 0.38, rt: 2.4 });
     neonMat = RT.glow('neon', {
       map: signTex,
       side: T.DoubleSide,
-      fend: 'outgoingLight*=mix(.55,1.5,smoothstep(.0,.5,uNight));'
+      /* glass tubes full of light: hardly more than coloured glass by day, far brighter than paper after dark */
+      fend: 'float k=smoothstep(.0,.5,uNight); vec3 c=outgoingLight; outgoingLight=mix(c*.6,c*(.35+c*c*7.5),k);'
     });
     layout();
     herds();
@@ -2262,6 +2277,5 @@
     makeHawks();
   };
   RT.features = F;
-  RT.mirror = mirror;
   RT.herds = F;
 })();

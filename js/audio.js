@@ -1,7 +1,7 @@
 'use strict';
 /* audio.js: the radio and the road. Every note and sound is made here in the browser; there are no recordings. */
 (() => {
-  const { clamp, lerp, ss, rng, damp } = RT;
+  const { clamp, lerp, rng, damp } = RT;
   const hz = m => 440 * Math.pow(2, (m - 69) / 12);
   const pick = (r, a) => a[Math.floor(r() * a.length)];
 

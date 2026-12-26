@@ -1,5 +1,6 @@
 // cliffs.c: builds rock faces as depth fields that repeat without a seam, then works out slopes, shade and colour.
-// kinds: 0 massive jointed sandstone, 1 ledgy shale slope, 2 pink limestone, 3 mountain rock. out: tools/out/cliffs/<kind>.{c,n}.u8  (c = tint rgb + height, n = slope x, slope y, open sky)
+// kinds: 0 massive jointed sandstone, 1 ledgy shale slope, 2 pink limestone, 3 mountain rock.
+// out: tools/out/cliffs/<kind>.{c,n,m}.u8  (c = tint rgb + height, n = slope x, slope y, open sky, m = how rough)
 #include <stdio.h>
 #include <stdlib.h>
 #include <math.h>
@@ -54,7 +55,7 @@ static F fbm(F x, F y, int fx, int fy, int o, int s) {
   return t / sqrtf(n);
 }
 static F n1(F y, int f, int s) { return pn(.37f * N, y, 1, f, s) * 1.6f; }
-static F z[N * N], ao[N * N], col[N * N * 3], var[N * N], tmp[N * N];
+static F z[N * N], ao[N * N], col[N * N * 3], var[N * N], ro[N * N], tmp[N * N];
 static F M;                          // M = metres per dot
 static void blur(F *a, F sx, F sy) { // soft both ways, sizes in dots
   for (int p = 0; p < 2; p++) {
@@ -124,7 +125,7 @@ static void shade(F reach) { // how much sky each spot sees, over several distan
     }
 }
 static void finish(int k, F str) {
-  uint8_t *c = malloc(N * N * 4), *n = malloc(N * N * 3);
+  uint8_t *c = malloc(N * N * 4), *n = malloc(N * N * 3), *r = malloc(N * N);
   F lo = 1e9, hi = -1e9;
   for (int i = 0; i < N * N; i++) {
     lo = fminf(lo, z[i]);
@@ -147,12 +148,15 @@ static void finish(int k, F str) {
       n[o * 3 + 2] = (uint8_t)(255 * sat(ao[o]) + .5f);
       for (int e = 0; e < 3; e++) c[o * 4 + e] = (uint8_t)(255 * sat(col[o * 3 + e] / m[e] * .5f) + .5f);
       c[o * 4 + 3] = (uint8_t)(255 * (z[o] - lo) / (hi - lo) + .5f);
+      r[o] = (uint8_t)(255 * sat(ro[o] + .22f * sat(.62f - ao[o])) + .5f); /* nothing rubs the cracks smooth */
     }
   save(k, "c", c, N * N * 4);
   save(k, "n", n, N * N * 3);
+  save(k, "m", r, N * N);
   printf("kind %d depth %.1f m, open sky %.2f\n", k, hi - lo, am);
   free(c);
   free(n);
+  free(r);
 }
 
 // blocks of rock: tall cells with mostly upright and level sides. gives the block's number, how far to its edge (metres) and where we are in it (-1 to 1)
@@ -345,6 +349,8 @@ static void massive(void) {
       r = lerp(r, .93f, pl);
       gg = lerp(gg, .74f, pl);
       b = lerp(b, .58f, pl);
+      /* desert varnish has a dull gloss; water keeps its streaks smooth; fresh breaks are as rough as sandpaper */
+      ro[o] = lerp(.86f + .05f * g + .10f * (v - .5f), .36f, s * .92f) + .05f * pl;
       F k = .50f + .60f * a;
       col[o * 3] = r * k;
       col[o * 3 + 1] = gg * k;
@@ -421,6 +427,8 @@ static void ledges(void) {
       F v = var[o], g = fbm(x, y, 10, 16, 4, 160), t = 1 + .42f * (v - .5f) + .16f * g + .07f * pn(x, y, 200, 200, 161),
         bdv = n1(y + pn(x, y, 3, 2, 110) * 16, 11, 162);
       F r = .72f * t, gg = .42f * t * (1 + .12f * bdv), b = .30f * t * (1 + .26f * bdv);
+      ro[o] = .90f + .05f * g - .16f * ss(.35f, .9f, v) -
+              .20f * ss(.35f, .9f, fbm(x, y, 34, 5, 3, 165)) * ss(.5f, .9f, ao[o]);
       F k = .40f + .74f * ao[o];
       col[o * 3] = r * k;
       col[o * 3 + 1] = gg * k;
@@ -467,6 +475,7 @@ static void lime(void) {
       r = lerp(r, .95f, dr);
       gg = lerp(gg, .68f, dr);
       b = lerp(b, .50f, dr);
+      ro[o] = lerp(.93f, .80f, w) + .04f * g - .22f * dr;
       F k = .40f + .72f * ao[o];
       col[o * 3] = r * k;
       col[o * 3 + 1] = gg * k * (.98f);
@@ -519,6 +528,9 @@ static void alpine(void) {
       r = lerp(r, .70f, li * .8f);
       gg = lerp(gg, .70f, li);
       b = lerp(b, .60f, li * .8f);
+      F wt = ss(.25f, .85f, fbm(x, y, 38, 6, 3, 335)) *
+             ss(-.2f, .5f, fbm(x, y, 5, 4, 2, 336)); /* snow melt trickles down it */
+      ro[o] = lerp(.80f + .06f * g + .10f * (var[o] - .5f), .34f, wt * .85f) + .14f * li;
       F k = .40f + .76f * ao[o];
       col[o * 3] = r * k;
       col[o * 3 + 1] = gg * k;

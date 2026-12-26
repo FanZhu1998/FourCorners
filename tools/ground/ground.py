@@ -1,5 +1,6 @@
-# paints five seamless squares used up close and far away: grass, gravel, sand, rock face, forest from above.
-# colour squares hold colour divided by its average (0.5 = average); shape squares hold slope right, slope up, height
+# paints six seamless squares used up close and far away: grass, gravel, sand, rock face, forest from above, asphalt.
+# colour squares hold colour divided by its average (0.5 = average); shape squares hold slope right, slope up, height;
+# matter squares hold how rough each spot is and how much open sky it sees
 import numpy as np, cv2, os, subprocess, sys
 from PIL import Image
 
@@ -57,8 +58,16 @@ def pack(col, h, px, lift=1):
     return c, np.dstack([nx * 0.5 + 0.5, ny * 0.5 + 0.5, hh])
 
 
-def pebbles(n, lo, hi, seed, h, col, pal, pw=2.6, sink=0.35, vary=0.16):
+def matter(ro, h, *open_):  # open_: pairs of (how far around to look, how strongly hollows darken)
+    a = np.ones((N, N), 'f4')
+    for s, k in open_:
+        a *= hollow(h, s, k)
+    return np.dstack([np.clip(ro, 0, 1), np.clip(a, 0, 1), np.zeros((N, N), 'f4')])
+
+
+def pebbles(n, lo, hi, seed, h, col, pal, pw=2.6, sink=0.35, vary=0.16, ro=None, smooth=(0.35, 0.8)):
     r = np.random.default_rng(seed)
+    r2 = np.random.default_rng(seed + 9000)  # how worn each stone is
     rad = lo * (1 - r.random(n) * (1 - (lo / hi) ** pw)) ** (-1 / pw)
     rad = np.sort(rad)
     for q in rad:
@@ -89,6 +98,9 @@ def pebbles(n, lo, hi, seed, h, col, pal, pw=2.6, sink=0.35, vary=0.16):
         s = np.clip((z + q * sink) / q * 1.5, 0, 1)
         cc = c[None, None] * (0.70 + 0.34 * s[..., None])
         col[I] = np.where(up[..., None], cc, col[I])
+        if ro is not None:  # rounded tops are rubbed smooth, the sides stay rough
+            q_ = smooth[0] + (smooth[1] - smooth[0]) * r2.random()
+            ro[I] = np.where(up, q_ + (1 - q_) * 0.45 * (1 - s), ro[I])
 
 
 def grass():
@@ -159,7 +171,9 @@ def grass():
     h = blur(z.astype('f4') / 255 * 9, 0.7)
     c = im.astype('f4') / 255
     c *= hollow(h, 5, 0.10)[..., None]
-    return pack(c, h, 1.0, 0.6)
+    bl = blur(np.clip(z.astype('f4') / 255 * 2.2, 0, 1), 0.6)  # blades have a waxy skin, soil has none
+    ro = 0.96 - 0.44 * bl + 0.05 * smooth_noise(90, 2, 91)
+    return *pack(c, h, 1.0, 0.6), matter(ro, h, (5, 0.10), (2, 0.14))
 
 
 def gravel():
@@ -175,12 +189,13 @@ def gravel():
         (0.78, 0.73, 0.66),
         (0.58, 0.48, 0.39),
     ]
-    pebbles(5200, 1.6, 5, 31, h, col, pal)
-    pebbles(900, 4.5, 12, 32, h, col, pal)
-    pebbles(70, 11, 24, 33, h, col, pal, sink=0.45)
+    ro = 0.95 + 0.04 * smooth_noise(70, 2, 92)
+    pebbles(5200, 1.6, 5, 31, h, col, pal, ro=ro)
+    pebbles(900, 4.5, 12, 32, h, col, pal, ro=ro)
+    pebbles(70, 11, 24, 33, h, col, pal, sink=0.45, ro=ro)
     col *= 1 + 0.05 * rg.standard_normal((N, N, 1)).astype('f4')
     col *= hollow(h, 3, 0.13)[..., None] * hollow(h, 9, 0.05)[..., None]
-    return pack(col, h, 1.0, 0.8)
+    return *pack(col, h, 1.0, 0.8), matter(ro, h, (3, 0.16), (9, 0.05))
 
 
 def sand():
@@ -192,8 +207,12 @@ def sand():
     t = (0.5 + 0.035 * rip * mask + 0.055 * s + 0.05 * smooth_noise(90, 2, 45))[..., None]
     col = t * np.array([[[0.86, 0.78, 0.68]]]).astype('f4')
     pal = [(0.52, 0.44, 0.37), (0.66, 0.57, 0.48), (0.42, 0.36, 0.31), (0.74, 0.68, 0.60)]
-    pebbles(620, 1.3, 4, 46, h, col, pal)
-    pebbles(40, 5, 11, 47, h, col, pal, sink=0.5)
+    ro = 0.93 + 0.03 * smooth_noise(90, 2, 93)
+    r3 = np.random.default_rng(94)  # here and there a grain of quartz lies flat and catches the sun
+    k = r3.random((N, N)) < 0.006
+    ro = np.where(k, 0.22 + 0.3 * r3.random((N, N)), ro).astype('f4')
+    pebbles(620, 1.3, 4, 46, h, col, pal, ro=ro)
+    pebbles(40, 5, 11, 47, h, col, pal, sink=0.5, ro=ro)
     im = (np.clip(col, 0, 1) * 255).astype('u1').copy()
     r = np.random.default_rng(48)
     for i in range(70):  # bits of dry twig and grass
@@ -215,7 +234,7 @@ def sand():
     col = im.astype('f4') / 255
     col *= 1 + 0.045 * rg.standard_normal((N, N, 1)).astype('f4')
     col *= hollow(h, 3, 0.10)[..., None]
-    return pack(col, h, 1.0, 0.7)
+    return *pack(col, h, 1.0, 0.7), matter(ro, h, (3, 0.12), (14, 0.03))
 
 
 def cells(n, seed, ax=1.0, ay=1.0):  # distance to the border between neighbouring blocks, and a number for each block
@@ -260,7 +279,15 @@ def rock():
     t *= hollow(h, 3.5, 0.05)
     t = t * (1 - 0.20 * fl) + 0.05 * fl
     col = np.dstack([t * (1.0 + 0.05 * (i1 - 0.5)), t * (0.99 + 0.02 * (i2 - 0.5)), t * (0.975 - 0.05 * (i1 - 0.5))])
-    return pack(col, h, 1.0, 0.42)
+    # water has polished its runs; fresh breaks and cracks are rough
+    ro = (
+        0.82
+        - 0.38 * np.clip(1.35 - fl * 1.6, 0, 1)
+        + 0.10 * (i2 - 0.5)
+        + 0.16 * (1 - np.clip(e1 / 2.4, 0, 1))
+        + 0.05 * f
+    )
+    return *pack(col, h, 1.0, 0.42), matter(ro, h, (3.5, 0.06), (14, 0.02))
 
 
 def canopy():  # 96 m of forest from above: 5.3 dots to the metre
@@ -309,8 +336,10 @@ def canopy():  # 96 m of forest from above: 5.3 dots to the metre
     s = (0.16 + 0.84 * sh**0.8) * hollow(h, 6, 0.035)
     print(len(pts), 'trees, bare', float((h <= 0.5).mean()).__round__(2))
     nx, ny = slopes(h * 0.55, 1.0)
-    return np.dstack([np.clip(s / s.mean() * 0.4, 0, 1), idm, np.where(h > 0.5, 1.0, 0.0)]), np.dstack(
-        [nx * 0.5 + 0.5, ny * 0.5 + 0.5, sh]
+    return (
+        np.dstack([np.clip(s / s.mean() * 0.4, 0, 1), idm, np.where(h > 0.5, 1.0, 0.0)]),
+        np.dstack([nx * 0.5 + 0.5, ny * 0.5 + 0.5, sh]),
+        matter(np.where(h > 0.5, 0.62, 0.95), h, (6, 0.035)),
     )
 
 
@@ -327,36 +356,38 @@ def asphalt():  # 1.6 m of old road: stone chips packed edge to edge in tar, wor
         (0.34, 0.35, 0.37),
         (0.53, 0.50, 0.49),
     ]
-    pebbles(24000, 1.5, 3.0, 82, h, col, pal, pw=3.0, sink=0.35, vary=0.22)
-    pebbles(1500, 2.6, 4.4, 83, h, col, pal, sink=0.5)
+    ro = np.full(
+        (N, N), 0.62, 'f4'
+    )  # tar has a dull shine of its own; tyres polish the stone chips, some more than others
+    pebbles(24000, 1.5, 3.0, 82, h, col, pal, pw=3.0, sink=0.35, vary=0.22, ro=ro, smooth=(0.42, 0.95))
+    pebbles(1500, 2.6, 4.4, 83, h, col, pal, sink=0.5, ro=ro, smooth=(0.36, 0.9))
     f = smooth_noise(40, 4, 81)
     col *= (1 + 0.05 * f)[..., None]
     col *= hollow(h, 2, 0.16)[..., None]
     col = col / np.dstack([blur(col.mean(2), 40)] * 3) * col.mean()
-    return pack(np.clip(col, 0, 1), np.minimum(h, 1.7), 1.0, 0.55)
+    return *pack(np.clip(col, 0, 1), np.minimum(h, 1.7), 1.0, 0.55), matter(ro, h, (2, 0.18), (5, 0.05))
 
 
 if len(sys.argv) > 1 and sys.argv[1] == 'asphalt':  # repaint only the last square
     z = np.load(OUT + 'ground.npz')
     A, B = z['A'].copy(), z['B'].copy()
-    a, b = asphalt()
-    A[-N:] = (np.clip(a, 0, 1) * 255 + 0.5).astype('u1')
-    B[-N:] = (np.clip(b, 0, 1) * 255 + 0.5).astype('u1')
-    np.savez(OUT + 'ground.npz', A=A, B=B)
-    Image.fromarray(A).save(D + 'ground.webp', quality=82, method=6)
-    Image.fromarray(B).save(D + 'groundn.webp', quality=82, method=6)
+    C = z['C'].copy()
+    a, b, c = asphalt()
+    A[-N:], B[-N:], C[-N:] = ((np.clip(q, 0, 1) * 255 + 0.5).astype('u1') for q in (a, b, c))
+    np.savez(OUT + 'ground.npz', A=A, B=B, C=C)
+    for q, n in ((A, 'ground'), (B, 'groundn'), (C, 'groundm')):
+        Image.fromarray(q).save(D + n + '.webp', quality=82, method=6)
     print(a.std((0, 1)), os.path.getsize(D + 'ground.webp') // 1024, os.path.getsize(D + 'groundn.webp') // 1024)
     cv2.imwrite(OUT + 'asphalt.png', (np.concatenate([a, b], 1)[..., ::-1] * 255).clip(0, 255).astype('u1'))
     sys.exit()
 T = [grass(), gravel(), sand(), rock(), canopy(), asphalt()]
 A = np.concatenate([t[0] for t in T], 0)
 B = np.concatenate([t[1] for t in T], 0)
-A = (np.clip(A, 0, 1) * 255 + 0.5).astype('u1')
-B = (np.clip(B, 0, 1) * 255 + 0.5).astype('u1')
-np.savez(OUT + 'ground.npz', A=A, B=B)
-Image.fromarray(A).save(D + 'ground.webp', quality=82, method=6)
-Image.fromarray(B).save(D + 'groundn.webp', quality=82, method=6)
-for n in ('ground', 'groundn'):
+C = np.concatenate([t[2] for t in T], 0)
+A, B, C = ((np.clip(q, 0, 1) * 255 + 0.5).astype('u1') for q in (A, B, C))
+np.savez(OUT + 'ground.npz', A=A, B=B, C=C)
+for q, n in ((A, 'ground'), (B, 'groundn'), (C, 'groundm')):
+    Image.fromarray(q).save(D + n + '.webp', quality=82, method=6)
     print(n, os.path.getsize(D + n + '.webp') // 1024, 'KB')
 cv2.imwrite(
     OUT + 'ground.jpg',

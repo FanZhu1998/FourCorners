@@ -1,6 +1,6 @@
 /* drive.js: a trip on a phone-sized screen, pressing the game's own buttons. It starts in each state, sits in the driver's
    seat, meets trains, pulls over, saves a postcard, changes cars, then comes back after a reload.
-   usage: npm test   (about five minutes without a graphics card). Pictures of the trip land in test/out. */
+   usage: npm test   (about six minutes without a graphics card). Pictures of the trip land in test/out. */
 'use strict';
 const fs = require('fs');
 const path = require('path');
@@ -51,6 +51,15 @@ const OUT = path.join(__dirname, 'out');
       const v = await get(() => RT.car.v);
       check(`${state}: the car drives itself, ${Math.round(v * 2.237)} mph after 8 seconds`, v > 5);
       await picture('start-' + state.toLowerCase());
+      if (i === 0) {
+        check('the wet road mirrors the valley', await get(() => RT.mirror.now && RT.mirror.now.name === 'road'));
+        /* a slow phone gives up one step of light after the other */
+        for (const level of [2, 1, 0, 3]) {
+          await page.evaluate(l => RT.fx.set(l), level);
+          await frames(2);
+        }
+        check('it also runs with less light', await get(() => RT.fx.level === 3 || !RT.fx.hdr));
+      }
       await tap('#bMenu');
       await tap('[data-tab=drive]');
       await tap('[data-title]');

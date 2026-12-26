@@ -99,7 +99,26 @@
           .finally(() => {
             delete busy[name];
           }));
-  /* turns one part into geometry; dye replaces named materials with other colours. aK = glow kind, shine (over 1 is metal), baked shade */
+  /* The shade was baked corner by corner. A corner that happens to lie under a badge or a strip came out black and drags a dark star across the
+     panel around it, so a corner that is much darker than all its neighbours is brought up to them */
+  const mend = g => {
+    const n = g.m.length,
+      sum = new Float32Array(n),
+      num = new Uint16Array(n);
+    for (let i = 0; i < g.i.length; i += 3)
+      for (let k = 0; k < 3; k++) {
+        const v = g.i[i + k];
+        sum[v] += g.a[g.i[i + ((k + 1) % 3)]] + g.a[g.i[i + ((k + 2) % 3)]];
+        num[v] += 2;
+      }
+    for (let i = 0; i < n; i++) {
+      const around = num[i] ? sum[i] / num[i] : 0;
+      if (around > 150 && g.a[i] < 0.68 * around) g.a[i] = 0.92 * around;
+    }
+    g.mended = true;
+  };
+  /* turns one part into geometry; dye replaces named materials with other colours. aK = glow kind, shine (over 1 is metal), baked shade;
+     aS = which square of stuff.js it wears */
   RT.modelGeo = (name, part, dye = {}, lift = 0) => {
     const M = store[name],
       g = M.groups[part],
@@ -109,7 +128,10 @@
       cols = M.mats.map(m => {
         const d = dye[m.name] ?? m.col;
         return Array.isArray(d) ? d : lin(d);
-      });
+      }),
+      worn = M.mats.map(m => RT.wears(m.name, name)),
+      s = new Float32Array(n);
+    if (!g.mended) mend(g);
     for (let i = 0; i < n; i++) {
       const m = M.mats[g.m[i]],
         q = cols[g.m[i]];
@@ -119,12 +141,14 @@
       k[i * 3] = m.glow;
       k[i * 3 + 1] = m.metal ? 1 + m.shine : m.shine;
       k[i * 3 + 2] = lift + ((1 - lift) * g.a[i]) / 255;
+      s[i] = worn[g.m[i]];
     }
     const o = new T.BufferGeometry();
     o.setAttribute('position', new T.BufferAttribute(g.p, 3));
     o.setAttribute('normal', new T.BufferAttribute(g.n, 3));
     o.setAttribute('color', new T.BufferAttribute(c, 3));
     o.setAttribute('aK', new T.BufferAttribute(k, 3));
+    o.setAttribute('aS', new T.BufferAttribute(s, 1));
     if (g.b) {
       const v = new Float32Array(n);
       for (let i = 0; i < n; i++) v[i] = g.b[i] / 255;

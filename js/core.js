@@ -175,11 +175,13 @@
     uCarD: { value: 0 },
     uNearEnd: { value: 3000 },
     uHour: { value: 12 },
-    uSunUp: { value: 1 }
+    uSunUp: { value: 1 },
+    uGround: { value: V3(0.3, 0.2, 0.12) },
+    uCloudT: { value: V3(1, 1, 1) }
   };
 
   const ATMOS = `
-uniform vec3 uSun,uZen,uMid,uHor,uGlow; uniform vec4 uFog; uniform sampler2D uNoise;
+uniform vec3 uSun,uZen,uMid,uHor,uGlow,uGround,uCloudT; uniform vec4 uFog; uniform sampler2D uNoise;
 uniform float uTime,uCloudSh,uNight,uHeadI; uniform vec3 uHeadP,uHeadD;
 float rtSs(float a,float b,float x){float t=clamp((x-a)/(b-a),0.,1.);return t*t*(3.-2.*t);}
 float rtSq(float x){return x*x;}
@@ -197,7 +199,21 @@ vec3 rtFog(vec3 c,vec3 w){
   float d=length(w);vec3 r=w/max(d,.001);
   float lo=exp(-max(w.y+cameraPosition.y-uFog.z,0.)*uFog.y);
   return mix(c,rtHaze(r),(1.-exp(-d*uFog.x*mix(.55,1.,lo)))*uFog.w);
-}`;
+}
+/* What a surface is made of. Every material fills these in from its textures before the light falls on it:
+   gRo how rough (0 a mirror, 1 chalk), gMt how metallic, gSp how strongly it mirrors (1 for almost everything), gAo how much open sky each spot sees,
+   gSh how much direct sun gets here, gRt how much it throws light straight back (road signs, painted lines), gGl how much it may glitter */
+float gRo=.9,gMt=0.,gSp=1.,gAo=1.,gSh=1.,gRt=0.,gGl=0.;
+/* sunlight off tiny facets (GGX), with the edges of far-off bumps smoothed so they do not flicker */
+float rtFacets(vec3 n,vec3 v,vec3 l,float ro){
+  vec3 dx=dFdx(n),dy=dFdy(n); float a=ro*ro; a=min(sqrt(a*a+min(.5*(dot(dx,dx)+dot(dy,dy)),.2)*(1.-gGl)),1.);
+  vec3 h=normalize(v+l); float nh=clamp(dot(n,h),0.,1.),nv=abs(dot(n,v))+1e-3,nl=clamp(dot(n,l),0.,1.),a2=a*a,d=nh*nh*(a2-1.)+1.;
+  return a2/(3.14159*d*d)*.5/mix(2.*nl*nv,nl+nv,a);
+}
+/* how much of what stands around a surface comes back to the eye, for each roughness and angle */
+vec2 rtMirrors(float ro,float nv){ vec4 r=ro*vec4(-1.,-.0275,-.572,.022)+vec4(1.,.0425,1.04,-.04); float a=min(r.x*r.x,exp2(-9.28*nv))*r.x+r.y; return vec2(-1.04,1.04)*a+r.zw; }
+/* the sky above and the lit ground below as a surface of this roughness sees them */
+vec3 rtAround(vec3 d,float ro){ float w=.05+ro*ro*.85; vec3 s=rtSky(normalize(vec3(d.x,abs(d.y)+.02+ro*ro*.6,d.z))); return mix(uGround,s*s,smoothstep(-w,w,d.y)); }`;
 
   const C = T.ShaderChunk;
   C.fog_pars_vertex = '#ifdef USE_FOG\n varying vec3 vFogW;\n#endif';
@@ -205,8 +221,11 @@ vec3 rtFog(vec3 c,vec3 w){
   C.fog_pars_fragment = '#ifdef USE_FOG\n varying vec3 vFogW;\n' + ATMOS + '\n#endif';
   C.fog_fragment = '#ifdef USE_FOG\n gl_FragColor.rgb = rtFog( gl_FragColor.rgb, vFogW );\n#endif';
   /* we always write screen colours, so the same shaders also work when drawing a reflection */
-  C.colorspace_fragment = 'gl_FragColor = sRGBTransferOETF( gl_FragColor );';
-  C.tonemapping_fragment = '#ifdef USE_FOG\n gl_FragColor.rgb = rtTone( gl_FragColor.rgb );\n#endif';
+  C.colorspace_fragment = 'gl_FragColor = sRGBTransferOETF( vec4( max( gl_FragColor.rgb, 0. ), gl_FragColor.a ) );';
+  /* fx.js keeps light brighter than white and folds it in at the very end, like film does. Without such pictures (very old phones) it is folded in here */
+  RT.foldHere = on =>
+    (C.tonemapping_fragment = on ? '#ifdef USE_FOG\n gl_FragColor.rgb = rtTone( gl_FragColor.rgb );\n#endif' : '');
+  RT.foldHere(true);
   /* shadows fade out at the edge of the shadow box instead of ending in a line */
   C.shadowmap_pars_fragment = C.shadowmap_pars_fragment
     .replace('float shadow = 1.0;', 'float shadow = 1.0; vec3 rtSc = shadowCoord.xyz / shadowCoord.w;')
@@ -243,17 +262,26 @@ vec3 rtFog(vec3 c,vec3 w){
 
   const LIGHT_EXTRA = `
 { vec3 wp=vFogW+cameraPosition;
-  float cs=texture2D(uNoise,(wp.xz+vec2(uTime*7.,uTime*3.))*.00034).r;
-  reflectedLight.directDiffuse*=1.-smoothstep(.53,.66,cs)*uCloudSh;
+  float cs=1.-smoothstep(.53,.66,texture2D(uNoise,(wp.xz+vec2(uTime*7.,uTime*3.))*.00034).r)*uCloudSh;
+  reflectedLight.directDiffuse*=cs; gSh*=cs;
   if(uHeadI>.001){
     vec3 hl=wp-uHeadP; float hd=length(hl); hl/=max(hd,.01);
-    float ca=dot(hl,uHeadD),cone=smoothstep(.76,.97,ca)*.66+smoothstep(.94,.997,ca)*.60;
+    float ca=dot(hl,uHeadD),c1=clamp((ca-.52)/.46,0.,1.),cone=c1*c1*c1*.70+smoothstep(.94,.997,ca)*.60; /* a wide soft spread and a bright middle */
     vec3 wn=inverseTransformDirection(normal,viewMatrix);
-    reflectedLight.directDiffuse+=diffuseColor.rgb/(1.+1.9*diffuseColor.rgb)*vec3(1.,.85,.6)*uHeadI*cone*(.3+.7*max(-dot(wn,hl),0.))/(1.+hd*hd*.0009)*smoothstep(.0,5.,hd);
+    reflectedLight.directDiffuse+=diffuseColor.rgb/(1.+1.9*diffuseColor.rgb)*vec3(1.,.85,.6)*uHeadI*cone*(.3+.7*max(-dot(wn,hl),0.)+gRt)/(1.+hd*hd*.0009)*smoothstep(.0,5.,hd);
   }
 }`;
+  /* the shine: sun glints and mirrored surroundings, from how rough and how metallic the surface is */
+  const SHINE = `
+{ vec3 vd=normalize(vFogW),wn=inverseTransformDirection(normal,viewMatrix); float nv=clamp(-dot(vd,wn),0.,1.); vec2 ab=rtMirrors(gRo,nv); vec3 f0=mix(vec3(.04*gSp),diffuseColor.rgb,gMt);
+  gSh*=1.-.86*uNight; /* the moon is drawn brighter than it is, so its glints are held back */
+  float nl=clamp(dot(normal,directLight.direction),0.,1.),vh=clamp(dot(geometryViewDir,normalize(geometryViewDir+directLight.direction)),0.,1.);
+  reflectedLight.directDiffuse*=1.-gMt; reflectedLight.indirectDiffuse*=1.-gMt;
+  if(nl*gSh>.001) reflectedLight.directSpecular+=directLight.color*nl*smoothstep(0.,.14,nl)*gSh*min(rtFacets(normal,geometryViewDir,directLight.direction,max(gRo,.09))*(f0+(1.-f0)*pow(1.-vh,5.)*min(gSp,1.)),vec3(24.));
+  reflectedLight.indirectSpecular+=AROUND*(f0*ab.x+ab.y*min(gSp,1.))*clamp(pow(nv+gAo,exp2(-16.*gRo-1.))-1.+gAo,0.,1.); }`;
 
-  /* A lit material with hooks. key must be unique for each different set of hooks. */
+  /* A lit material with hooks. key must be unique for each different set of hooks. ro, mt, sp, rt and gl set how rough, metallic, mirroring, sign-like and glittery it is
+     where no texture says so */
   RT.lit = (key, o = {}) => {
     const m = new T.MeshLambertMaterial({
       vertexColors: o.vc !== false,
@@ -272,6 +300,9 @@ vec3 rtFog(vec3 c,vec3 w){
       Object.assign(sh.uniforms, U, o.uniforms || {});
       let v = sh.vertexShader,
         f = sh.fragmentShader;
+      const made = [o.ro, o.mt, o.sp, o.rt, o.gl]
+        .map((x, i) => (x === undefined ? '' : ['gRo', 'gMt', 'gSp', 'gRt', 'gGl'][i] + '=' + x.toFixed(3) + ';'))
+        .join('');
       const put = (s, inc, code, before) =>
         s.replace(
           '#include <' + inc + '>',
@@ -280,10 +311,19 @@ vec3 rtFog(vec3 c,vec3 w){
       if (o.vpars) v = put(v, 'fog_pars_vertex', o.vpars);
       if (o.vnormal) v = put(v, 'beginnormal_vertex', o.vnormal);
       if (o.vmain) v = put(v, 'begin_vertex', o.vmain);
-      if (o.fpars) f = put(f, 'fog_pars_fragment', o.fpars);
-      if (o.fcolor) f = put(f, 'color_fragment', o.fcolor);
+      if (o.fpars) f = put(f, 'shadowmap_pars_fragment', o.fpars);
+      if (made || o.fcolor) f = put(f, 'color_fragment', made + (o.fcolor || ''));
       if (o.fnormal) f = put(f, 'normal_fragment_maps', o.fnormal);
-      f = put(f, 'lights_fragment_end', LIGHT_EXTRA + (o.flight ? '\n' + o.flight : ''));
+      f = put(
+        f,
+        'lights_fragment_end',
+        LIGHT_EXTRA +
+          (o.flight ? '\n' + o.flight : '') +
+          (o.shine === false ? '' : SHINE.replace('AROUND', o.around || 'rtAround(reflect(vd,wn),gRo)'))
+      ).replace(
+        'reflectedLight.indirectDiffuse + totalEmissiveRadiance',
+        'reflectedLight.indirectDiffuse + reflectedLight.directSpecular + reflectedLight.indirectSpecular + totalEmissiveRadiance'
+      );
       if (o.fend) f = put(f, 'opaque_fragment', o.fend, true);
       sh.vertexShader = v;
       sh.fragmentShader = f;

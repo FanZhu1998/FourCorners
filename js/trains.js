@@ -106,15 +106,15 @@
     vpars: 'attribute vec3 aR; varying vec3 vR;',
     vmain: 'vR=aR;',
     fpars: 'varying vec3 vR; uniform highp sampler2DArray uGA,uGN; vec3 gN;',
-    fcolor: `{ float dist=length(vFogW); gN=vec3(0.); if(vR.z<.5){ vec3 wp=vFogW+cameraPosition; float dk=rtSs(170.,30.,dist); vec2 q=wp.xz*.62; vec3 a=texture(uGA,vec3(q,1.)).rgb,n=texture(uGN,vec3(q,1.)).xyz; float big=texture2D(uNoise,wp.xz*.045).g; float slope=smoothstep(1.7,3.3,abs(vR.x)+(n.z-.5)*.5);
-    vec3 st=mix(vec3(.205,.190,.172),vec3(.285,.262,.235),big)*mix(vec3(1.),a*2.,.35+.6*dk); st=mix(st,st*vec3(.62,.52,.44),(1.-smoothstep(.25,.75,abs(abs(vR.x)-.75)))*.55); /* rust and oil under the rails */
+    fcolor: `{ float dist=length(vFogW); gN=vec3(0.); if(vR.z<.5){ vec3 wp=vFogW+cameraPosition; float dk=rtSs(170.,30.,dist); vec2 q=wp.xz*.62; vec4 a=texture(uGA,vec3(q,1.)),n=texture(uGN,vec3(q,1.)); gRo=mix(.86,a.a,dk); gAo=mix(1.,n.a,dk); float big=texture2D(uNoise,wp.xz*.045).g; float slope=smoothstep(1.7,3.3,abs(vR.x)+(n.z-.5)*.5);
+    vec3 st=mix(vec3(.205,.190,.172),vec3(.285,.262,.235),big)*mix(vec3(1.),a.rgb*2.,.35+.6*dk); st=mix(st,st*vec3(.62,.52,.44),(1.-smoothstep(.25,.75,abs(abs(vR.x)-.75)))*.55); /* rust and oil under the rails */
     st=mix(st,diffuseColor.rgb*(.72+.5*a.g)*1.05,slope*.85); gN=vec3(n.x*2.-1.,0.,1.-n.y*2.)*dk*.9;
     /* far off the ties are only painted */
     float w=fwidth(vR.y)/.6; float f=abs(fract(vR.y/.6)-.5); float tie=mix(smoothstep(.29,.31,f),.4,clamp(w*2.2-.2,0.,1.))*(1.-smoothstep(1.22,1.30,abs(vR.x))); st=mix(st,vec3(.085,.062,.046)*(.7+.6*big),tie*rtSs(110.,190.,dist)*.85); diffuseColor.rgb=st; }
-    else diffuseColor.rgb=vR.z<1.5?vec3(.42,.43,.45):vec3(.145,.082,.052)*(.8+.4*texture2D(uNoise,vR.xy*.7).g); }`,
+    else { diffuseColor.rgb=vR.z<1.5?vec3(.50,.50,.51):vec3(.145,.082,.052)*(.8+.4*texture2D(uNoise,vR.xy*.7).g); gRo=vR.z<1.5?.20+.12*texture2D(uNoise,vR.xy*vec2(3.,.05)).r:.92; gMt=vR.z<1.5?.95:0.; } }`,
     fnormal: 'if(vR.z<.5) normal=normalize(normal+(viewMatrix*vec4(gN,0.)).xyz);',
-    /* the polished tops shine with whatever part of the sky they face */
-    fend: `if(vR.z>.5&&vR.z<1.5){ vec3 vd=normalize(vFogW),wn=inverseTransformDirection(normal,viewMatrix),rf=reflect(vd,wn); vec3 e=rtHaze(rf); outgoingLight=outgoingLight*.35+e*e*(.30+.70*pow(1.-max(-dot(vd,wn),0.),3.))*.85+uGlow*pow(max(dot(rf,uSun),0.),30.)*1.1; }`
+    /* the polished tops catch the glow around a low sun */
+    fend: `if(vR.z>.5&&vR.z<1.5){ vec3 rf=reflect(normalize(vFogW),inverseTransformDirection(normal,viewMatrix)); outgoingLight+=uGlow*pow(max(dot(rf,uSun),0.),30.)*1.1; }`
   });
   const tieMat = RT.lit('ties', {
     vc: false,
@@ -186,7 +186,7 @@
     const m = new T.Mesh(g, bedMat);
     m.receiveShadow = true;
     m.matrixAutoUpdate = false;
-    const t = new T.InstancedMesh(tieGeo, tieMat, TN);
+    const t = RT.unseen(new T.InstancedMesh(tieGeo, tieMat, TN));
     t.instanceMatrix.setUsage(T.DynamicDrawUsage);
     t.setColorAt(0, C);
     t.receiveShadow = true;
@@ -804,7 +804,7 @@
     const E = d.end || [0, 1, 0, 1],
       v4 = a => ({ value: new T.Vector4(a[0], a[1], a[2], a[3]) });
     return RT.lit('train', {
-      uniforms: {
+      uniforms: Object.assign({}, RT.stuffU, {
         uTR,
         uLen,
         uEx: v4(d.side || [0, 1, 0, 1]),
@@ -812,27 +812,29 @@
         uR2: v4(rect(E[4])),
         uRL: v4(rect(d.left)),
         uTail: { value: 0 }
-      },
+      }),
       vpars:
-        'attribute vec3 aK; attribute vec4 iR,iV; attribute vec3 iT; varying vec3 vK,vP,vQ,vX,vT; varying vec4 vR; varying vec3 vV;',
+        'attribute vec3 aK; attribute float aS; attribute vec4 iR,iV; attribute vec3 iT; varying vec3 vK,vP,vQ,vX,vT; varying vec4 vR; varying vec3 vV; varying float vS;',
       vmain:
-        'vK=aK; if(aK.x>4.5&&aK.x<5.5||aK.x>6.5&&aK.x<7.5) vK.z=.94; else if(aK.x>5.5&&aK.x<6.5) vK.z=.6+.4*aK.z; vP=position; vQ=normal; vR=iR; vT=iT; vV=vec3(iV.x-iV.w*position.z,iV.y,iV.z); vX=instanceMatrix[0].xyz;',
+        'vK=aK; vS=aS; if(aK.x>4.5&&aK.x<5.5||aK.x>6.5&&aK.x<7.5) vK.z=.94; else if(aK.x>5.5&&aK.x<6.5) vK.z=.6+.4*aK.z; vP=position; vQ=normal; vR=iR; vT=iT; vV=vec3(iV.x-iV.w*position.z,iV.y,iV.z); vX=instanceMatrix[0].xyz;',
       fpars:
-        'varying vec3 vK,vP,vQ,vX,vT; varying vec4 vR; varying vec3 vV; uniform sampler2D uTR; uniform vec4 uEx,uE2,uR2,uRL; uniform float uLen; uniform vec3 uCloudT; float mG,mS,mF,mD; vec3 mI;' +
-        RT.ENV,
+        'varying vec3 vK,vP,vQ,vX,vT; varying vec4 vR; varying vec3 vV; uniform sampler2D uTR; uniform vec4 uEx,uE2,uR2,uRL; uniform float uLen; varying float vS; float mG,mS,mF,mD; vec3 mI;' +
+        RT.ENV +
+        '\n' +
+        RT.STUFF,
       fcolor: `{ float gk=vK.x; mG=0.; mS=step(1.001,vK.y); mF=0.; mI=vec3(1.,.58,.26)*.55; /* daylight ends a few metres into a tunnel */ mD=1.-(1.-smoothstep(1.,-7.,vV.x))*(1.-smoothstep(uLen-1.,uLen+7.,vV.x));
     if(gk>4.5&&gk<5.5){ vec4 r=vR; vec2 q; if(abs(vQ.x)>.45){ float a=(-vP.z-uEx.x)/(uEx.y-uEx.x); if(vQ.x<0.){ a=1.-a; if(uRL.z>0.) r=uRL; } q=vec2(a,1.-(vP.y-uEx.z)/(uEx.w-uEx.z)); } else { r=uR2; float a=(vP.x-uE2.x)/(uE2.y-uE2.x); q=vec2(vQ.z<0.?1.-a:a,1.-(vP.y-uE2.z)/(uE2.w-uE2.z)); }
       vec4 t=texture2D(uTR,r.xy+clamp(q,.003,.997)*r.zw); vec3 c=t.rgb*t.rgb; mG=1.-smoothstep(.14,.50,t.a); mS=(1.-smoothstep(.72,.95,t.a))*(1.-mG); mI=c*vec3(1.06,.80,.58); diffuseColor.rgb=mix(c,c*.045,mG); if(mS>.5&&vP.y<1.46) mF=1.; }
-    else if(gk>5.5&&gk<6.5) mF=1.; else if(gk>6.5&&gk<7.5) mG=1.; else if(gk>8.5) diffuseColor.rgb=vT*(.86+.24*texture2D(uNoise,vP.zy*.11+vV.z).g); }`,
-      fnormal: `if(mF>.5){ float s=vK.x>5.5?atan(vP.x,vP.y-2.6)*1.55:vP.y, ph=s*70., w=fwidth(ph); vec3 t=normalize((viewMatrix*vec4(vX*-vQ.y,0.)).xyz+(viewMatrix*vec4(0.,1.,0.,0.)).xyz*vQ.x); normal=normalize(normal+t*cos(ph)*.40*(1.-smoothstep(1.1,2.8,w))); }`,
+    else if(gk>5.5&&gk<6.5) mF=1.; else if(gk>6.5&&gk<7.5) mG=1.; else if(gk>8.5) diffuseColor.rgb=vT*(.86+.24*texture2D(uNoise,vP.zy*.11+vV.z).g);
+    float sh=vK.y-step(1.001,vK.y); gAo=vK.z*vK.z; rtMade(mG>.5?0.:mS>.5?6.:vS,vP+vec3(0.,0.,vV.z*7.3),vQ,mS*(1.-mG),mix(sh,.86,max(mS,mG)),diffuseColor.rgb); if(mS>.5){ gRo=max(gRo,.18); gMt=.72; } }`,
+      fnormal: `normal=normalize(normal+gBn*(1.-mG)); if(mF>.5){ float s=vK.x>5.5?atan(vP.x,vP.y-2.6)*1.55:vP.y, ph=s*70., w=fwidth(ph); vec3 t=normalize((viewMatrix*vec4(vX*-vQ.y,0.)).xyz+(viewMatrix*vec4(0.,1.,0.,0.)).xyz*vQ.x); normal=normalize(normal+t*cos(ph)*.40*(1.-smoothstep(1.1,2.8,w))); }`,
       flight:
-        'reflectedLight.indirectDiffuse*=vK.z*vK.z*(1.3-.3*vK.z)*(1.-mD); reflectedLight.directDiffuse*=(.35+.65*vK.z)*(1.-mD);',
-      fend: `{ vec3 vd=normalize(vFogW),wn=inverseTransformDirection(normal,viewMatrix),rf=reflect(vd,wn); float mt=mS,sh=mix(vK.y-step(1.001,vK.y),.86,max(mS,mG)),nv=clamp(-dot(vd,wn),0.,1.); float f0=mix(mix(.045,.07,mG),.62,mt),fr=f0+(1.-f0)*pow(1.-nv,mix(5.,4.,mG))*mix(.75,1.,max(mt,mG)); vec3 env=rtEnv(rf); float oc=mix(1.,vK.z*vK.z,.85)*(1.-mD);
-    outgoingLight=mix(outgoingLight,outgoingLight*.30,mt*sh); outgoingLight+=env*fr*sh*oc*mix(vec3(1.35),diffuseColor.rgb*1.5,mt);
-    outgoingLight+=vec3(1.,.95,.88)*(pow(max(dot(rf,uSun),0.),170.)*mix(1.,1.8,mt)+pow(max(dot(rf,uSun),0.),22.)*.13)*sh*oc*(1.-uNight)*smoothstep(-.02,.05,uSun.y);
+        'reflectedLight.indirectDiffuse*=vK.z*vK.z*(1.3-.3*vK.z)*(1.-mD); reflectedLight.directDiffuse*=(.35+.65*vK.z)*(1.-mD); gSh*=(.2+.8*vK.z)*(1.-mD); gAo*=1.-mD;',
+      around: 'rtSheen(rtEnv(reflect(vd,wn),gRo)*1.15)',
+      fend: `{ if(mG>.01){ /* window glass mirrors the country by day */ vec3 vd=normalize(vFogW),wn=inverseTransformDirection(normal,viewMatrix),rf=reflect(vd,wn); float nv=clamp(-dot(vd,wn),0.,1.); outgoingLight+=rtEnv(rf,.02)*(.03+.93*pow(1.-nv,4.))*mG*(1.-mD); }
     /* lamplight behind the glass, each car a little different */
-    float ev=max(smoothstep(.10,.55,uNight),mD*.8); outgoingLight+=mI*mG*vV.y*ev*(.95+.35*sin(vV.z*37.))*(.8+.2*texture2D(uNoise,vec2(vP.z*.21,vV.z)).r);
-    float gk=vK.x; if(gk>3.5&&gk<4.5) outgoingLight+=vec3(1.,.93,.78)*vV.y*2.6; else if(gk>7.5&&gk<8.5) outgoingLight+=diffuseColor.rgb*(.12+1.9*ev)*vV.y; }`
+    float ev=max(smoothstep(.10,.55,uNight),mD*.8); outgoingLight+=mI*mG*vV.y*ev*(1.9+.7*sin(vV.z*37.))*(.8+.2*texture2D(uNoise,vec2(vP.z*.21,vV.z)).r);
+    float gk=vK.x; if(gk>3.5&&gk<4.5) outgoingLight+=vec3(1.,.90,.70)*vV.y*22.; else if(gk>7.5&&gk<8.5) outgoingLight+=diffuseColor.rgb*(.2+7.*ev)*vV.y; }`
     });
   };
   const fleet = {};
@@ -862,7 +864,8 @@
     if (far) {
       g = new T.BufferGeometry();
       const q = truck ? plainTruck() : src.m.geometry;
-      for (const k of ['position', 'normal', 'color', 'aK']) g.setAttribute(k, q.attributes[k]);
+      for (const k of ['position', 'normal', 'color', 'aK', 'aS'])
+        if (q.attributes[k]) g.setAttribute(k, q.attributes[k]);
       if (q.index) g.setIndex(q.index);
       g.boundingSphere = q.boundingSphere;
     } else g = RT.modelGeo(d.m, d.part || n);
@@ -1115,8 +1118,11 @@
   /* put every car of every train on the rails for this frame */
   const pose = (cam, night) => {
     for (const n in fleet) fleet[n].n = 0;
+    const lamp = RT.fx.lamps[2];
     let nh = 0,
-      nb = 0;
+      nb = 0,
+      close = 700;
+    lamp.p.w = 0;
     const cx = cam.position.x,
       cz = cam.position.z;
     for (const t of trains.list) {
@@ -1207,6 +1213,15 @@
               g.scale.setScalar((1.6 + dist * 0.022) * (0.7 + 0.8 * night));
               g.material.opacity = k * (0.42 + 0.58 * night);
             }
+          }
+          if (night > 0.06 && dist < close && sc > 0 && sc < P.len) {
+            /* its great headlight reaches far down the line */
+            close = dist;
+            const q = lampPos[c.t][0];
+            V.set(0, q[1], q[2] - 0.4).applyMatrix4(M);
+            lamp.p.set(V.x, V.y, V.z, 9 * night);
+            V.set(fx / l, fy / l - 0.02, fz / l).normalize();
+            lamp.d.set(V.x, V.y, V.z, 0.982);
           }
           if (night > 0.06 && dist < 700) {
             const m = beam(nb++);

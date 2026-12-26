@@ -1,7 +1,7 @@
 'use strict';
 /* sky.js: sun, moon, stars, clouds and how the light changes through the day. */
 (() => {
-  const { T, clamp, lerp, ss, mod, DEG, TAU, srgb, U, ATMOS, rng, n2 } = RT;
+  const { T, clamp, lerp, ss, mod, DEG, TAU, srgb, U, ATMOS, rng } = RT;
 
   /* hour, zenith, middle sky, horizon, sun glow, sunlight, strength, sky fill, ground fill, fill strength, cloud light, cloud shade, night */
   const KEYS = [
@@ -115,10 +115,10 @@
         c=mix(c,mix(mix(uCloudS,L,.80),L*1.04,clamp(ice*1.3+glow,0.,1.)),clamp(ice*uHigh.x*1.15,0.,.94)*near);
         float rel=clamp(.60+(g0-g1)*1.10,0.,1.2); vec3 pc=mix(uCloudS*.98,L*1.03,clamp(rel*(1.-.34*g0*g0)+glow*.3,0.,1.)); c=mix(c,pc,smoothstep(.0,.80,g0)*uHigh.y*.90*near); }
       /* sun and moon */
-      float disc=smoothstep(.99962,.99978,s)*uSunDisc; c=mix(c,vec3(1.,.97,.86),disc); c+=vec3(1.,.86,.62)*(pow(s,900.)*.7+pow(s,160.)*.22)*uSunDisc*smoothstep(-.05,.02,uSun.y+.03);
+      float disc=smoothstep(.99962,.99978,s)*uSunDisc; c=mix(c,mix(vec3(4.2,2.7,1.5),vec3(5.,4.6,3.9),smoothstep(.03,.4,uSun.y)),disc); c+=vec3(1.,.82,.56)*(pow(s,1400.)*1.5+pow(s,220.)*.36)*uSunDisc*smoothstep(-.05,.02,uSun.y+.03);
       float mo=dot(d,uMoon); vec3 mt=normalize(cross(uMoon,vec3(0.,1.,0.))); vec2 mp=vec2(dot(d,mt),dot(d,cross(mt,uMoon)))*64.; float mr=length(mp);
       if(mo>.9&&uNight>.01){ vec3 mn=vec3(mp,sqrt(max(0.,1.-mr*mr))); float day=smoothstep(-.10,.16,dot(mn,normalize(vec3(-.62,-.10,.52)))); float md=1.-smoothstep(.965,1.02,mr); float al=textureLod(uMoonTex,vec2(mp.x,mp.y)*.5+.5,1.).r;
-        c=mix(c,c*.35+vec3(1.,.985,.93)*al*al*1.22*day,md*min(1.,uNight*1.3)); }
+        c=mix(c,c*.35+vec3(1.,.985,.93)*al*al*1.75*day,md*min(1.,uNight*1.3)); }
       c+=vec3(.55,.62,.85)*(pow(max(mo,0.),900.)*.30*(1.-.75*step(mr,1.))+pow(max(mo,0.),60.)*.09)*uNight;
       c+=(texture2D(uNoise,gl_FragCoord.xy/256.).a-.5)/250.;
       gl_FragColor=vec4(c,0.); /* open sky is marked so the sun can reach past things in front of it */
@@ -442,6 +442,37 @@
     rt = new T.Vector3(),
     u2 = new T.Vector3();
   /* hour of day, plus the point the shadows should be sharp around */
+  /* the sun comes up behind on the right, passes behind, and goes down ahead on the left. Gives its height in degrees, and the way to it in o */
+  const sunAt = (h, o) => {
+    const f = (h - 6.2) / 13,
+      el = f > -0.12 && f < 1.12 ? Math.sin(Math.PI * f) * 61 : -20,
+      az = azAt(clamp(h, 4, 21)) * DEG;
+    o.set(Math.sin(az) * Math.cos(el * DEG), Math.sin(el * DEG), -Math.cos(az) * Math.cos(el * DEG));
+    return el;
+  };
+  /* when and from which side a car that stands here looks its best: with the sun on its nose and on the side you see, and no mountain in the way */
+  RT.bestLight = (d, phi) => {
+    const sn = Math.sin(phi),
+      cs = Math.cos(phi),
+      lit = [0, 0, 0],
+      best = { hour: 15, side: -1 };
+    let top = -9;
+    RT.landShade(d, 0, lit);
+    for (let h = 8; h < 17.9; h += 0.3) {
+      sunAt(h, a);
+      const nose = Math.min(a.x * sn - a.z * cs, 0.55),
+        dark = h < lit[0] / 16 + 5.3 || h > lit[2] / 16 + 4.7 ? 2 : 0;
+      for (const side of [-1, 1]) {
+        const k = Math.min(side * (a.x * cs + a.z * sn), 0.75) + 0.9 * nose - dark - 0.06 * side;
+        if (k > top) {
+          top = k;
+          best.hour = h;
+          best.side = side;
+        }
+      }
+    }
+    return best;
+  };
   RT.setHour = (hour, focus) => {
     const h = mod(hour, 24);
     let i = 0;
@@ -461,11 +492,7 @@
     v3(11, sky.cu.uCloudS.value);
     now.hour = h;
     now.night = U.uNight.value = lerp(p[12], q[12], t);
-    /* the sun comes up behind on the right, passes behind, and goes down ahead on the left */
-    const f = (h - 6.2) / 13,
-      el = f > -0.12 && f < 1.12 ? Math.sin(Math.PI * f) * 61 : -20,
-      az = azAt(clamp(h, 4, 21)) * DEG;
-    a.set(Math.sin(az) * Math.cos(el * DEG), Math.sin(el * DEG), -Math.cos(az) * Math.cos(el * DEG));
+    const el = sunAt(h, a);
     U.uSun.value.copy(a);
     now.sun.copy(a);
     now.sunUp = U.uSunUp.value = ss(-3, 2, el);
@@ -507,9 +534,9 @@
     now.dusk = ss(15, 1, Math.abs(el - 2)) * now.sunUp;
     mixTo(p[10], q[10], t, now.lit);
     mixTo(p[11], q[11], t, now.shade);
-    if (U.uCloudT) U.uCloudT.value.set(now.lit[0], now.lit[1], now.lit[2]);
+    U.uCloudT.value.set(now.lit[0], now.lit[1], now.lit[2]);
     /* light coming back up off the ground, for shiny things to mirror */
-    if (U.uGround && RT.dustNow) {
+    if (RT.dustNow) {
       const s = sky.sun,
         k = (Math.max(a.y, 0) * I * 0.24 + 0.1 * sky.hemi.intensity) * (1 - 0.6 * now.night);
       U.uGround.value.set(
@@ -534,5 +561,9 @@
       s.target.updateMatrixWorld();
     }
     sky.cu.uCloudDir.value.copy(now.sun).lerp(sky.cu.uMoon.value, now.night).normalize();
+    /* everything else that follows the light: glitter on water, wet road, what shiny things see around them */
+    RT.stepWet(RT.car ? RT.car.d : 0);
+    RT.tickWater();
+    RT.stepAround();
   };
 })();

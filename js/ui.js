@@ -114,7 +114,9 @@
         'core',
         'route',
         'rail',
+        'mirror',
         'land',
+        'stuff',
         'terrain',
         'sky',
         'fx',
@@ -135,7 +137,7 @@
       }
       if (!RT.SPEC[save.type]) save.type = 'wagon';
       let got = 0;
-      const more = () => bar(0.34 + 0.05 * ++got);
+      const more = () => bar(0.36 + 0.04 * ++got);
       await Promise.all(
         [
           RT.loadModel(save.type),
@@ -143,6 +145,7 @@
           RT.loadTrees(),
           RT.loadSky(),
           RT.loadGround(),
+          RT.loadStuff(),
           RT.loadLand(),
           RT.loadBowl()
         ].map(p => p && p.then(more))
@@ -731,7 +734,8 @@
     }).join('');
     show('album', true);
   };
-  let garageFrom = 'title';
+  let garageFrom = 'title',
+    studio = null; /* the car picker waits for the hour that suits the car */
   let wasSelf = false;
   const openGarage = () => {
     garageFrom = mode === 'menu' ? 'drive' : mode;
@@ -743,6 +747,8 @@
     mode = 'garage';
     paused = false;
     RT.glideCam(cam);
+    studio = RT.bestLight(RT.car.d, RT.car.phi);
+    RT.camState.side = studio.side;
     RT.camState.garage = true;
     RT.camState.look = 0.0;
     fillGarage();
@@ -758,6 +764,7 @@
     ).join('');
   };
   const closeGarage = async () => {
+    studio = null;
     RT.car.auto = wasSelf;
     show('garage', false);
     if (!RT.seatReady()) {
@@ -1118,7 +1125,7 @@
     cool = 180,
     mph = -1;
   const draw = () => {
-    RT.renderMirror(R, scene, cam, 1024);
+    RT.renderMirror(R, scene, cam);
     RT.fx.render(scene, cam);
   };
   const frame = now => {
@@ -1149,9 +1156,11 @@
       if (since > 62 && !START.calm) again();
     }
     lead *= Math.exp((-c.v * dt) / 420);
-    want = vistaHour ?? (RT.camState.title ? RT.camState.title.hour : (save.hold ?? RT.hourAt(c.d) + lead));
+    want = studio
+      ? studio.hour
+      : (vistaHour ?? (RT.camState.title ? RT.camState.title.hour : (save.hold ?? RT.hourAt(c.d) + lead)));
     let diff = want - hour;
-    if (vistaHour !== null || save.hold !== null) diff = ((((diff + 12) % 24) + 24) % 24) - 12;
+    if (studio || vistaHour !== null || save.hold !== null) diff = ((((diff + 12) % 24) + 24) % 24) - 12;
     else if (Math.abs(diff) > 12) ((hour += Math.round(diff / 24) * 24), (diff = want - hour));
     hour += Math.abs(diff) < 0.01 ? diff : diff * (1 - Math.exp(-(vistaHour !== null ? 7 : 2.4) * dt));
     V.set(c.x + Math.sin(c.phi) * 26, c.y, -c.d - Math.cos(c.phi) * 26);
@@ -1223,7 +1232,8 @@
       }
     }
   };
-  /* keep it smooth on slower phones: give up a little at a time, first the last bit of sharpness, then sun beams and fine shadows, then more sharpness. If a step
+  /* keep it smooth on slower phones: give up a little at a time, first the last bit of sharpness, then the finest light in the air and fine shadows, then more sharpness,
+   and only then the mirrors on wet road and the light in the air. If a step
    changes nothing, the phone is holding 30 frames by itself (low power mode), so put it back and leave things alone. The next visit starts near where this one ended */
   let trial = null,
     held30 = false,
@@ -1231,7 +1241,7 @@
   const give = [
     () => PR > 2.6 && setPR(2.5),
     () => PR > 2.2 && setPR(2.1),
-    () => RT.fx.level > 1 && setFx(1),
+    () => RT.fx.level > 2 && setFx(2),
     () => PR > 1.8 && setPR(1.75),
     () =>
       RT.sky.size > 1024 &&
@@ -1241,7 +1251,7 @@
         return () => RT.setShadows(o);
       })(),
     () => PR > 1.45 && setPR(1.4),
-    () => RT.fx.level > 0 && setFx(0),
+    () => RT.fx.level > 1 && setFx(1),
     () =>
       RT.detail > 0.6 &&
       (() => {
@@ -1251,6 +1261,7 @@
         };
       })(),
     () => PR > 1.05 && setPR(1),
+    () => RT.fx.level > 0 && setFx(0),
     () => PR > 0.8 && setPR(0.8)
   ];
   const setPR = v => {
