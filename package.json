@@ -1,0 +1,14 @@
+{
+  "name": "four-corners",
+  "version": "1.0.0",
+  "private": true,
+  "description": "A calm 3D road trip through Colorado, Utah and Arizona, for phone and desktop browsers.",
+  "scripts": {
+    "start": "python3 -m http.server 8000",
+    "test": "node test/drive.js"
+  },
+  "devDependencies": {
+    "playwright": "^1.50.0",
+    "three": "0.159.0"
+  }
+}
