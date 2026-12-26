@@ -2,6 +2,8 @@
 
 A calm 3D road trip through Colorado, Utah and Arizona that runs in a phone or desktop browser. There is no score, no timer and no way to lose. You drive, look around, and pull over when something is worth a photo.
 
+**[Play it in your browser](https://fan-zhu.com/FourCorners/)**, on a phone or a computer.
+
 ![A steam train keeps pace with the car through gold aspens in Colorado](docs/colorado.jpg)
 
 | | |
@@ -25,7 +27,7 @@ A calm 3D road trip through Colorado, Utah and Arizona that runs in a phone or d
   <img src="docs/start-arizona.jpg" width="31%" alt="Start screen for Arizona">
 </p>
 
-## Play it
+## Run your own copy
 
 There is nothing to build. The game loads its pictures and models as separate files, so it needs a small web server rather than a double click:
 
