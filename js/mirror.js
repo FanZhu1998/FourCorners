@@ -1,33 +1,34 @@
 'use strict';
 /* mirror.js: still water and wet road. When either is near, the world is drawn once more as seen from under its surface, and the surface shows that picture:
-   sharp in a pool, smeared on damp asphalt. This file also knows where on the trip it has just rained. */
+   sharp in a pool, smeared on damp asphalt. This file also knows where the road is wet: only after dark, never in the sun. */
 (() => {
   const { T, U, ss, mod, LOOP, roadX, roadY, roadT, roadBank } = RT;
 
-  /* ---------- where it has just rained: from, to (trip metres) and how much ---------- */
-  const WET = (RT.WET = [
-    [-430, 1660, 0.92] /* the aspen valley, first thing in the morning */,
+  /* ---------- where it rains once the sun is down: from, to (trip metres) and how much. By day every road is dry ---------- */
+  const WET = [
+    [-430, 1660, 0.92] /* the aspen valley */,
     [3560, 5100, 0.8] /* climbing towards the pass */,
-    [14330, 15650, 0.85] /* an afternoon shower before Bryce */,
-    [20180, 21420, 0.95] /* Monument Valley at sunset */,
+    [14330, 15650, 0.85] /* before Bryce */,
+    [20180, 21420, 0.95] /* Monument Valley */,
     [21880, 23100, 1],
-    [26120, 27480, 1] /* past the motel and the diner at night */
-  ]);
+    [26120, 27480, 1] /* past the motel and the diner */
+  ];
   const RAMP = 190;
-  /* and in the car picker someone has hosed down the street, as they do for films: wet asphalt shows off a car */
-  const hose = { d: 0, k: 0, t: 0 };
   const seated = () => RT.car.view === 1 && !(RT.camState.vista || RT.camState.title || RT.camState.garage);
+  let dark = 0;
   RT.wetAt = d => {
-    let w = hose.k * ss(75, 30, Math.abs(d - hose.d));
-    for (const [a, b, k] of WET) {
-      const x = mod(d - a, LOOP),
-        L = b - a;
-      if (x < L) w = Math.max(w, k * ss(0, RAMP, x) * ss(L, L - RAMP, x));
-    }
-    return w;
+    let w = 0;
+    if (dark > 0)
+      for (const [a, b, k] of WET) {
+        const x = mod(d - a, LOOP),
+          L = b - a;
+        if (x < L) w = Math.max(w, k * ss(0, RAMP, x) * ss(L, L - RAMP, x));
+      }
+    return w * dark;
   };
   /* the shaders are told about one stretch at a time: the one you are on, or the next */
   RT.stepWet = d => {
+    dark = ss(0.35, 0.85, RT.light.night);
     let best = null,
       gap = 1e9;
     for (const q of WET) {
@@ -39,14 +40,7 @@
         best = [d - x + (x < L + 200 ? 0 : LOOP), L, q[2]];
       }
     }
-    U.uWet.value.set(best[0], best[0] + best[1], RAMP, gap < 2600 ? best[2] : 0);
-    const dt = Math.min(0.1, Math.max(0, U.uTime.value - hose.t));
-    hose.t = U.uTime.value;
-    if (RT.camState && RT.camState.garage) {
-      hose.d = d;
-      hose.k = Math.min(1, hose.k + dt * 1.4);
-    } else hose.k = Math.max(0, hose.k - dt * 0.8);
-    if (hose.k > 0 && RT.wetAt(d) <= hose.k) U.uWet.value.set(hose.d - 75, hose.d + 75, 45, hose.k);
+    U.uWet.value.set(best[0], best[0] + best[1], RAMP, gap < 2600 ? best[2] * dark : 0);
     RT.wetHere = RT.wetAt(d);
   };
 
@@ -165,7 +159,9 @@ vec3 rtMirror(vec3 p,vec2 bump,float blur){ vec4 q=uMir*vec4(p,1.); vec2 u=q.xy/
     box.y1 = Math.min(1, box.y1 + m);
     return box.x1 > box.x0 && box.y1 > box.y0;
   };
-  let last = 0;
+  let last = 0,
+    was = null,
+    turn = false;
   RT.renderMirror = (R, sc, cam) => {
     let best = null,
       top = 0;
@@ -205,9 +201,16 @@ vec3 rtMirror(vec3 p,vec2 bump,float blur){ vec4 q=uMir*vec4(p,1.); vec2 u=q.xy/
     M.now = cur;
     for (const m of list) m.show(m === cur ? m.k * Math.min(1, m.s) : 0);
     if (!cur) return false;
+    /* At sixty pictures a second every second one is enough for the mirror. What is on it stays where it belongs, because it keeps the view it was drawn from */
+    if (cur === was && M.rt && dt < 0.025 && (turn = !turn)) return true;
+    was = cur;
 
     R.getDrawingBufferSize(size);
-    const f = [0.3, 0.36, 0.36, 0.52][RT.fx.level] * Math.min(1, 1500 / Math.max(size.x, size.y)),
+    size.multiplyScalar(RT.fx.k);
+    const f = Math.max(
+        [0.3, 0.36, 0.36, 0.52][RT.fx.level] * Math.min(1, 1500 / Math.max(size.x, size.y)),
+        Math.min(1, 180 / Math.min(size.x, size.y)) /* or a lake falls apart into squares */
+      ),
       w = Math.max(64, Math.round(size.x * f)),
       h = Math.max(64, Math.round(size.y * f));
     if (!M.rt || M.rt.width !== w || M.rt.height !== h) {
@@ -265,19 +268,14 @@ vec3 rtMirror(vec3 p,vec2 bump,float blur){ vec4 q=uMir*vec4(p,1.); vec2 u=q.xy/
     const me = RT.car.model;
     if (me && me.g.visible && seated()) off.push(me.g);
     for (const o of off) o.visible = false;
-    const L = RT.forest.uLod.value,
-      l0 = L.x,
-      l1 = L.y,
-      auto = R.shadowMap.autoUpdate,
+    const tree = RT.forest.uK,
       old = R.getRenderTarget();
-    L.set(-30, -20);
-    R.shadowMap.autoUpdate = false;
+    tree.value = 0;
     R.setRenderTarget(M.rt);
     R.clear();
     R.render(sc, v);
     R.setRenderTarget(old);
-    R.shadowMap.autoUpdate = auto;
-    L.set(l0, l1);
+    tree.value = 1;
     for (const o of off) o.visible = true;
     return true;
   };

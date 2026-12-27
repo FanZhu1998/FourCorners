@@ -26,7 +26,7 @@
     const [c, n, m] = await Promise.all(['stuff', 'stuffn', 'stuffm'].map(k => RT.image('tex/' + k + '.webp')));
     S.uStuffA.value = RT.stack(c, m);
     S.uStuffN.value = RT.stack(n, m, 1);
-    S.uStuffN.value.anisotropy = S.uStuffA.value.anisotropy = 8;
+    S.uStuffN.value.anisotropy = S.uStuffA.value.anisotropy = 4;
   };
   /* the models name their materials (tools/blender); this says which square each of them wears. The rest stay plain */
   const wear = {

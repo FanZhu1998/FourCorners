@@ -705,7 +705,7 @@
     uGN.value = RT.stack(b, m, 1);
     uTF.value = RT.stack(c);
     uTN.value = RT.stack(d);
-    for (const u of [uGA, uGN, uTF, uTN]) u.value.anisotropy = 8;
+    for (const u of [uGA, uGN, uTF, uTN]) u.value.anisotropy = 4;
     /* 76 m of old road seen from above: how far the nearest crack is, wear and stains (left and right half of tex/road.webp), and where rain stands (tex/roadw.webp) */
     const px = RT.pixels(im),
       pw = RT.pixels(iw),
@@ -726,7 +726,7 @@
     t.minFilter = T.LinearMipmapLinearFilter;
     t.magFilter = T.LinearFilter;
     t.generateMipmaps = true;
-    t.anisotropy = 8;
+    t.anisotropy = 4;
     t.needsUpdate = true;
   };
   const ROCKFN = `/* the beds of pink, orange and white limestone at Bryce, by height */
@@ -738,6 +738,41 @@
     if(m*w.y>.02){ vec2 q=vec2(p.x+31.,-p.y)*s; vec3 a=texture(uKN,vec3(q,k)).xyz; float t=m*w.y; n+=vec3(a.x*2.-1.,a.y*2.-1.,0.)*t; o+=a.z*t; c+=texture(uKA,vec3(q,k))*t; } }
   /* the rock picture laid on from the two sides, blended by which way the face looks: x y z slope, w height */
   vec4 rtRock(vec3 p,vec2 w,float s){ vec3 a=texture(uGN,vec3(p.z*s,-p.y*s,3.)).xyz, b=texture(uGN,vec3(p.x*s,-p.y*s,3.)).xyz; a.xy=a.xy*2.-1.; b.xy=b.xy*2.-1.; return vec4(b.x*w.y,a.y*w.x+b.y*w.y,a.x*w.x,a.z*w.x+b.z*w.y); }`;
+  /* the versions of the ground near the road and of the far ground: rows and columns skipped, and how far off each begins. The distance is along the road or away from it,
+     whichever is more */
+  const NEAR = {
+      skip: [
+        [1, 1],
+        [2, 1],
+        [4, 2],
+        [8, 4]
+      ],
+      from: [0, 200, 640, 1500]
+    },
+    FAR = {
+      skip: [
+        [1, 1],
+        [2, 2],
+        [4, 4]
+      ],
+      from: [0, 2200, 6600]
+    };
+  const BOWL = [330, 170].map(m => ({
+    skip: FAR.skip,
+    from: [0, m, m * 2.6]
+  })); /* the two sheets of the bowl at Bryce, by distance from the camera */
+  /* the same in the shader: every point is on its way to the next version while it is still some way short of where that begins */
+  const SLIDE = (V, u) => {
+    const at = i => 'aM.' + 'xyz'[i];
+    return (
+      `float rd=max(abs(ah),abs(${u})*.9)/uStep; transformed.y+=` +
+      V.from
+        .slice(1)
+        .map((m, i) => `(${at(i)}${i ? '-' + at(i - 1) : ''})*smoothstep(${(m * 0.72).toFixed(1)},${m.toFixed(1)},rd)`)
+        .join('+') +
+      ';'
+    );
+  };
   /* LAND: this surface may lie on the recorded land. vL.x is metres from the road, vL.y how far the recorded land has taken over (1 everywhere on the far pieces).
    vK is rockiness (plus for red layered rock, minus for grey), snow, and tree cover (minus where aspens may grow) */
   /* kind 0: rock models. 1: ground near the road. 2: far ground. 3: the bowl at Bryce */
@@ -750,23 +785,34 @@
     ),
     vpars:
       kind === 2
-        ? 'attribute float aU,aIn; varying vec2 vL; uniform float uCarD,uNearEnd;'
-        : 'attribute vec3 aK; varying vec3 vK;' + (kind ? ' attribute vec2 aL; varying vec2 vL;' : ''),
+        ? 'attribute float aU,aIn; attribute vec2 aM; varying vec2 vL; uniform float uCarD,uStep; uniform vec2 uNearEnd;'
+        : 'attribute vec3 aK; varying vec3 vK;' +
+          (kind ? ' attribute vec2 aL; varying vec2 vL;' : '') +
+          (kind === 1 ? ' attribute vec3 aM; uniform float uCarD,uStep;' : '') +
+          (kind === 3 ? ' attribute vec2 aM; uniform float uStep;' : ''),
     vnormal: kind === 2 ? 'objectNormal=vec3(0.,1.,0.);' : '',
     vmain:
       kind === 2
-        ? 'vL=vec2(aU,1.); { float ah=-(modelMatrix*vec4(position,1.)).z-uCarD; transformed.y-=aIn*90.*(1.-smoothstep(uNearEnd-160.,uNearEnd+40.,ah)); }'
-        : 'vK = aK;' + (kind ? ' vL = aL;' : ''),
+        ? `vL=vec2(aU,1.); { float ah=-(modelMatrix*vec4(position,1.)).z-uCarD; ${SLIDE(FAR, 'aU')} transformed.y-=aIn*90.*(1.-smoothstep(uNearEnd.x-160.,uNearEnd.x+40.,ah))*smoothstep(uNearEnd.y-40.,uNearEnd.y+160.,ah); }`
+        : 'vK = aK;' +
+          (kind ? ' vL = aL;' : '') +
+          (kind === 1
+            ? ` if(aM!=vec3(0.)){ float ah=-(modelMatrix*vec4(position,1.)).z-uCarD; ${SLIDE(NEAR, 'aL.x')} }`
+            : '') +
+          (kind === 3
+            ? ` { float ah=distance((modelMatrix*vec4(position,1.)).xz,cameraPosition.xz); ${SLIDE(BOWL[bowl], '0.')} }`
+            : ''),
     fpars: `${kind === 2 ? 'const vec3 vK=vec3(0.);' : 'varying vec3 vK;'} ${kind ? 'varying vec2 vL; ' + LAND.pars : ''} ${kind === 3 ? 'uniform sampler2D uBN,uBS;' : ''} uniform highp sampler2DArray uGA,uGN,uTF,uTN; vec3 gN,uN; ${kind === 1 ? RT.RAIN : ''}
-  vec3 rtTurf(vec2 p,float k,float m){ vec3 a=texture(uTF,vec3(p/7.,k)).rgb, b=texture(uTF,vec3(vec2(p.x*.8+p.y*.6,p.y*.8-p.x*.6)/9.7+.37,k)).rgb; a=mix(a,b,m); return a*a*4.; }
+  /* a painted square laid out two ways, so that it does not repeat. m says which of the two lies here; both are read only where one runs into the other */
+  vec3 rtTurf(vec2 p,float k,float m){ vec3 a=vec3(0.),b=a; if(m<.99) a=texture(uTF,vec3(p/7.,k)).rgb; if(m>.01) b=texture(uTF,vec3(vec2(p.x*.8+p.y*.6,p.y*.8-p.x*.6)/9.7+.37,k)).rgb; a=mix(a,b,m); return a*a*4.; }
   /* its shape: which way it leans (east, south) and how rough it is */
-  vec3 rtTurfN(vec2 p,float k,float m){ vec3 a=texture(uTN,vec3(p/7.,k)).rgb, b=texture(uTN,vec3(vec2(p.x*.8+p.y*.6,p.y*.8-p.x*.6)/9.7+.37,k)).rgb; vec2 n=vec2(a.x*2.-1.,1.-a.y*2.),q=vec2(b.x*2.-1.,1.-b.y*2.); return vec3(mix(n,vec2(q.x*.8-q.y*.6,q.y*.8+q.x*.6),m),mix(a.z,b.z,m)); }
+  vec3 rtTurfN(vec2 p,float k,float m){ vec3 a=vec3(.5),b=a; if(m<.99) a=texture(uTN,vec3(p/7.,k)).rgb; if(m>.01) b=texture(uTN,vec3(vec2(p.x*.8+p.y*.6,p.y*.8-p.x*.6)/9.7+.37,k)).rgb; vec2 n=vec2(a.x*2.-1.,1.-a.y*2.),q=vec2(b.x*2.-1.,1.-b.y*2.); return vec3(mix(n,vec2(q.x*.8-q.y*.6,q.y*.8+q.x*.6),m),mix(a.z,b.z,m)); }
   float lSun,lOpen,lGlow; ${ROCKFN}`,
     fcolor: `
   vec3 wp=vFogW+cameraPosition; float dist=length(vFogW); gN=vec3(0.); lSun=1.; lOpen=1.; lGlow=0.; gRo=.90; gSp=.7;
   vec4 nA=texture2D(uNoise,wp.xz*.0023); vec4 nB=texture2D(uNoise,wp.xz*.029); vec4 nC=texture2D(uNoise,wp.xz*.23);
   vec3 dc=diffuseColor.rgb; float rk=clamp(abs(vK.x),0.,1.), ly=smoothstep(.02,.3,vK.x), sn=vK.y, cv=min(abs(vK.z),1.), dry=0.;
-  float gv=texture2D(uNoise,wp.xz*.0021).g*.62+texture2D(uNoise,wp.xz*.0071).r*.38, gd=rtSs(.50,.66,gv)*step(vK.z,-.001);
+  float gd=0.; if(vK.z<-.001) gd=rtSs(.50,.66,texture2D(uNoise,wp.xz*.0021).g*.62+texture2D(uNoise,wp.xz*.0071).r*.38);
   ${kind === 2 ? '' : `vec3 fN=rtUnit(cross(dFdx(vFogW),dFdy(vFogW))); if(dot(fN,-vFogW)<0.) fN=-fN; uN=normalize(mix(inverseTransformDirection(normalize(vNormal),viewMatrix),fN,ly*.30));`}
   ${
     kind === 3
@@ -787,10 +833,8 @@
     if(gw>.03){ vec2 g2=mat2(.8,.6,-.6,.8)*g*.93; vec4 ga=texture(uGA,vec3(g2,0.)),a=vec4(rtTurf(wp.xz,0.,mx)*.5*mix(1.,ga.g*2.,.35),ga.a),b=texture(uGN,vec3(g2,0.)); vec3 t2=rtTurfN(wp.xz,0.,mx); a.a=mix(a.a,t2.z,.6); float w=smoothstep(.22,.66,gw+(b.z-.45)*.4-(hs-.5)*.35); c=mix(c,a,w); n=mix(n,b,w); tn=mix(tn,t2,w); tuft*=1.-w; }
     gc*=mix(vec3(1.),c.rgb*2.,nf*.94); /* little desert grasses are the colour of straw, whatever colour the soil is */ gc=mix(gc,mix(vec3(.21,.195,.095),vec3(.36,.27,.12),nB.b)*(.62+.8*n.a),tuft*nf*.72);
     gN=vec3(n.x*2.-1.,0.,1.-n.y*2.)*nf*.85+vec3(tn.x,0.,tn.y)*nf*1.05; gRo=mix(gRo,c.a,nf); gAo=mix(1.,n.a,nf); }
-  float y=wp.y+(nA.r-.5)*22.+(nB.g-.5)*2.6;
-  float s1=texture2D(uNoise,vec2(y*.0105,.37)).r, s2=texture2D(uNoise,vec2(y*.047,.71)).g, s3=texture2D(uNoise,vec2(y*.15,.13)).r;
   float hr=.5;
-  if(rk>.01){
+  if(rk>.01){ float y=wp.y+(nA.r-.5)*22.+(nB.g-.5)*2.6, s1=texture2D(uNoise,vec2(y*.0105,.37)).r, s2=texture2D(uNoise,vec2(y*.047,.71)).g, s3=texture2D(uNoise,vec2(y*.15,.13)).r;
     /* rock: grey broken faces in the mountains, tall jointed walls and ledgy slopes in the red country, banded pink stone around Bryce */
     vec2 w=abs(uN.xz)+.02; w*=w; w*=w; w/=w.x+w.y; float mt=1.-ly, lp=fract(-wp.z/28000.), pk=ly*rtSs(.462,.474,lp)*rtSs(.624,.612,lp), wall=rtSs(.70,.48,uN.y); vec3 rn=vec3(0.); vec4 t=vec4(0.); float op=0.; ${kind === 3 ? '' : 'if(pk>.01) dc=mix(dc,rtPink(wp.y,nB.g)*mix(1.,dot(dc,vec3(.6,.9,.6)),.35),pk*steep*.9*rtSs(3600.,1300.,dist));'}
     rtFace(wp,w,1./160.,3.,mt,rn,t,op); rtFace(wp,w,1./128.,0.,(ly-pk)*wall,rn,t,op); rtFace(wp,w,1./64.,1.,(ly-pk)*(1.-wall),rn,t,op); rtFace(wp,w,1./48.,2.,pk,rn,t,op);
@@ -810,8 +854,8 @@
       vec3 dx=dFdx(vFogW)/128., dy=dFdy(vFogW)/128., q=wp/128.; float hl=length(vFogW.xz), aq=(floor(atan(vFogW.x,-vFogW.z)*2.8648+tr*1.3)-.15)*.34907, tl=(floor(-vFogW.y/hl*6.+nB.r*1.3)-.15)/6.; vec2 rt=vec2(cos(aq),sin(aq)), fw=vec2(sin(aq),-cos(aq));
       vec2 p=vec2(dot(q.xz,rt),-q.y-tl*dot(q.xz,fw)), gx=vec2(dot(dx.xz,rt),-dx.y-tl*dot(dx.xz,fw)), gy=vec2(dot(dy.xz,rt),-dy.y-tl*dot(dy.xz,fw));
       float lo=.5*log2(max(max(dot(gx,gx),dot(gy,gy))*1048576.,1.)), wd=mix(.07,.55,clamp(lo*.19,0.,1.)); vec2 p2=p+vec2(.37,.21); float k2=dry>.5&&gd<.02?2.:0.;
-      vec4 ta=textureGrad(uWA,vec3(p,1.),gx,gy), tf=textureGrad(uWA,vec3(p2,k2),gx,gy); float ag=smoothstep(-wd,wd,gd*1.16-(1.-ta.a)-.08)*step(.02,gd); vec4 t=mix(tf,ta,ag);
-      vec3 n=mix(textureGrad(uWN,vec3(p2,k2),gx,gy).rgb,textureGrad(uWN,vec3(p,1.),gx,gy).rgb,ag); float here=smoothstep(-wd,wd,cv*1.22-t.a-.10);
+      vec4 t=vec4(0.); float ag=0.; if(gd>.02){ t=textureGrad(uWA,vec3(p,1.),gx,gy); ag=smoothstep(-wd,wd,gd*1.16-(1.-t.a)-.08); } if(ag<.99) t=mix(textureGrad(uWA,vec3(p2,k2),gx,gy),t,ag);
+      vec3 n=vec3(0.); if(ag>.01) n=textureGrad(uWN,vec3(p,1.),gx,gy).rgb; if(ag<.99) n=mix(textureGrad(uWN,vec3(p2,k2),gx,gy).rgb,n,ag); float here=smoothstep(-wd,wd,cv*1.22-t.a-.10);
       n.xy=n.xy*2.-1.; float nz=sqrt(max(.05,1.-dot(n.xy,n.xy))); vec3 tN=vec3(rt.x*n.x-fw.x*nz,n.y,rt.y*n.x-fw.y*nz);
       vec3 c=t.rgb*t.rgb; c*=mix(vec3(.80,.88,.84)*(.80+.44*nB.r),mix(vec3(1.20,1.08,.95),vec3(1.25,.80,.55),smoothstep(.50,.74,nA.g+(nB.g-.5)*.4))*(.86+.30*nB.r),ag); c*=.20+.98*n.z;
       fl=mix(fl,c,far); ck=mix(cv,here,far); gN=mix(gN,mix(tN-uN,vec3(0.),.32),far*here); lGlow=ag*far*here; gRo=mix(gRo,.78,far*here); }`
@@ -830,6 +874,7 @@
     rockMat = RT.lit('rockface', GROUND),
     groundFar = RT.lit('groundfar', Object.assign({ vc: false }, groundShader(2))),
     bowlMat = [0, 1].map(k => RT.lit('bowl', Object.assign({ vc: false }, groundShader(3, k))));
+  bowlMat.forEach(RT.sample);
 
   /* ---------- the road surface: asphalt, wear, tar seams and paint are all drawn by the shader ---------- */
   const road = RT.lit('road', {
@@ -849,8 +894,8 @@ varying vec4 vR; uniform highp sampler2DArray uGA,uGN; uniform sampler2D uRD; ve
   if(dk>.01){ if(ed<.99){ vec2 q=vec2(u,s)*.625; tA=mix(tA,texture(uGA,vec3(q,5.)),dk); vec4 n=texture(uGN,vec3(q,5.)); n.xy=n.xy*2.-1.; gN=vec3(n.x,0.,-n.y)*(1.-ed)*dk*.7; gAo=mix(1.,n.a,dk*(1.-ed)); } if(ed>.01){ tG=mix(tG,texture(uGA,vec3(gq,1.)),dk); vec4 n=texture(uGN,vec3(gq,1.)); n.xy=n.xy*2.-1.; gN+=vec3(n.x,0.,-n.y)*ed*dk*.9; gAo*=mix(1.,n.a,dk*ed); } }
   /* each length of the painted strip is laid one of four ways round, and some are more cracked than others, so it is a long time before the same stretch comes back */
   float sk=s/76.25; vec3 sh=fract(sin((floor(sk)+vec3(1.,31.,67.))*12.9898)*43758.5453); vec2 sg=vec2(u/9.6,sk); vec3 rd=textureGrad(uRD,vec2(clamp(u*(step(.5,sh.x)*2.-1.)/9.6+.5,.003,.997),sh.y>.5?fract(sk):1.-fract(sk)),dFdx(sg),dFdy(sg)).rgb;
-  vec3 asph=mix(vec3(.108,.106,.106),vec3(.205,.193,.178),vR.z)*(.95+.07*a3.r+.03*a1.g)*(1.+(rd.y-.5)*1.7)*mix(vec3(1.),tA.rgb*2.,.62);
-  gRo=clamp(tA.a+(rd.y-.5)*.9,.3,.95); gSp=1.;
+  vec3 asph=mix(vec3(.150,.143,.134),vec3(.228,.212,.192),vR.z)*(.95+.07*a3.r+.03*a1.g)*(1.+(rd.y-.5)*1.7)*mix(vec3(1.),tA.rgb*2.,.62);
+  gRo=clamp(tA.a+(rd.y-.5)*.7,.5,.95); gSp=.6;
   float solid=smoothstep(.45,.55,vR.w); float dash=step(mod(s,12.),3.4);
   float yl=max(rtLine(u-.16,.055)*mix(dash,1.,solid),rtLine(u+.16,.055)*solid);
   float wear=(.70+.45*smoothstep(.25,.6,a1.g+a2.b*.3))*(.70+.60*tA.g)*(.55+.9*rd.y);
@@ -869,7 +914,7 @@ varying vec4 vR; uniform highp sampler2DArray uGA,uGN; uniform sampler2D uRD; ve
     flight: 'gSh*=1.-.8*uNight*gDamp; /* the pools show the moon itself */',
     fend: `{ vec3 vd=normalize(vFogW),up=inverseTransformDirection(normalize(vNormal),viewMatrix),rf=reflect(vd,up); float gz=clamp(1.+dot(vd,up),0.,1.),g2=gz*gz,g4=g2*g2;
     /* a low sun lies along a dry road as a soft sheen */
-    float dry=(1.-gEd)*(1.-gDamp); outgoingLight+=(uGlow*pow(max(dot(rf,uSun),0.),22.)*.40*g4*g2+rtHaze(rf)*g4*g4*.16)*dry;
+    float dry=(1.-gEd)*(1.-gDamp); outgoingLight+=(uGlow*pow(max(dot(rf,uSun),0.),22.)*.34*g4*g2+rtHaze(rf)*g4*g4*.09)*dry;
     /* the film of water on top shows the world upside down: clear in the pools, broken up by the stones where it is only damp */
     if(gDamp>.01){ float D=length(vFogW); vec3 wn=inverseTransformDirection(normal,viewMatrix)-up; vec2 bump=vec2(dot(wn,normalize(vec3(-vd.z,0.,vd.x))),0.); vec3 rp=texture2D(uNoise,vR.xy*.33+uTime*.02).rgb-.5; bump+=rp.xy*.012*gPool;
       float bl=mix(mix(.62,.40,g4),.03,gPool); vec3 sk=rtSky(normalize(vec3(rf.x,abs(rf.y)+.03,rf.z))); if(uMirK.w>.001) sk=mix(sk,rtMirror(vFogW+cameraPosition,(bump*.10+vec2(0.,dot(wn,vd)*-.22))*rtSs(140.,10.,D),bl),uMirK.w);
@@ -899,12 +944,104 @@ varying vec4 vR; uniform highp sampler2DArray uGA,uGN; uniform sampler2D uRD; ve
         flip ? out.push(a, b, c, b, e, c) : out.push(a, c, b, b, c, e);
       }
   };
-  const groundIndex = (() => {
-    const o = [];
-    mkIndex(R, M - 1, false, 0, o);
-    mkIndex(R, M - 1, true, (R + 1) * M, o);
-    return new T.BufferAttribute(new Uint16Array(o), 1);
-  })();
+  /* ---------- how finely the ground is drawn ---------- */
+  /* Every sheet of ground can also be drawn in plainer versions, which use only every sr-th row and sc-th column of its points. Along the rim they still use every one,
+     so that sheets of different fineness meet without a gap. id gives the number of the point in row r, column c.
+     Before a sheet changes to its next version, the points that version leaves out have slid onto it (aM and uStep in the shader), so the change itself cannot be seen */
+  const plain = (rows, cols, [sr, sc], flip, id, out = []) => {
+    const lines = (n, s) => {
+        const o = [];
+        for (let i = 0; i < n; i += s) o.push(i);
+        o.push(n);
+        return o;
+      },
+      A = lines(rows, sr),
+      B = lines(cols, sc),
+      a = A.length - 2,
+      b = B.length - 2;
+    /* all triangles the same way round */
+    const tri = (p, q, t) => {
+      const k = (q[0] - p[0]) * (t[1] - p[1]) - (q[1] - p[1]) * (t[0] - p[0]);
+      if (k) k > 0 !== flip ? out.push(id(...p), id(...q), id(...t)) : out.push(id(...p), id(...t), id(...q));
+    };
+    const cell = (r0, r1, c0, c1) => {
+      tri([r0, c0], [r1, c0], [r0, c1]);
+      tri([r0, c1], [r1, c0], [r1, c1]);
+    };
+    if (sr * sc === 1) {
+      for (let r = 0; r < rows; r++) for (let c = 0; c < cols; c++) cell(r, r + 1, c, c + 1);
+      return out;
+    }
+    for (let i = 1; i < a; i++) for (let j = 1; j < b; j++) cell(A[i], A[i + 1], B[j], B[j + 1]);
+    /* the seam between the rim, point by point, and the first line inside it */
+    const zip = (P, Q, k) => {
+      let i = 0,
+        j = 0;
+      while (i < P.length - 1 || j < Q.length - 1)
+        if (j === Q.length - 1 || (i < P.length - 1 && P[i][k] + P[i + 1][k] <= Q[j][k] + Q[j + 1][k]))
+          tri(P[i], P[++i], Q[j]);
+        else tri(P[i], Q[j], Q[++j]);
+    };
+    const all = n => Array.from({ length: n + 1 }, (_, i) => i),
+      inR = A.slice(1, -1),
+      inC = B.slice(1, -1);
+    for (const [r, q] of [
+      [0, A[1]],
+      [rows, A[a]]
+    ])
+      zip(
+        all(cols).map(c => [r, c]),
+        inC.map(c => [q, c]),
+        1
+      );
+    for (const [c, q] of [
+      [0, B[1]],
+      [cols, B[b]]
+    ])
+      zip(
+        all(rows).map(r => [r, c]),
+        inR.map(r => [r, q]),
+        0
+      );
+    return out;
+  };
+  /* how far each point has to move, up or down, to lie on every plainer version */
+  const slide = function* (rows, cols, V, h, u, put) {
+    for (let l = 1; l < V.skip.length; l++) {
+      const [sr, sc] = V.skip[l];
+      for (let r = 0; r <= rows; r++) {
+        const r0 = r - (r % sr),
+          r1 = Math.min(rows, r0 + sr),
+          f = r1 > r0 ? (r - r0) / (r1 - r0) : 0;
+        for (let c = 0; c <= cols; c++) {
+          const c0 = c - (c % sc),
+            c1 = Math.min(cols, c0 + sc),
+            u0 = u(r, c0),
+            g = c0 === c ? 0 : (u(r, c) - u0) / (u(r, c1) - u0 || 1);
+          put(
+            r,
+            c,
+            l - 1,
+            f || g ? lerp(lerp(h(r0, c0), h(r0, c1), g), lerp(h(r1, c0), h(r1, c1), g), f) - h(r, c) : 0
+          );
+        }
+      }
+      yield;
+    }
+  };
+  const version = (V, dist) => {
+    let l = V.from.length - 1;
+    while (V.from[l] * U.uStep.value > dist) l--;
+    return l;
+  };
+  const u16 = a => new T.BufferAttribute(new Uint16Array(a), 1);
+  const groundIndex = NEAR.skip.map(s => {
+    const o = [],
+      N = (R + 1) * M;
+    plain(R, M - 1, s, false, (r, c) => r * M + c, o);
+    plain(R, M - 1, s, true, (r, c) => N + r * M + c, o);
+    return u16(o);
+  });
   const roadIndex = (() => {
     const o = [];
     mkIndex(R, RN - 1, true, 0, o);
@@ -924,7 +1061,8 @@ varying vec4 vR; uniform highp sampler2DArray uGA,uGN; uniform sampler2D uRD; ve
         ['normal', 3],
         ['color', 3],
         ['aK', 3],
-        ['aL', 2]
+        ['aL', 2],
+        ['aM', 3]
       ])
         g.setAttribute(k, new T.BufferAttribute(new Float32Array(n * s), s).setUsage(T.DynamicDrawUsage));
       for (const [k, s] of [
@@ -934,12 +1072,12 @@ varying vec4 vR; uniform highp sampler2DArray uGA,uGN; uniform sampler2D uRD; ve
         ['aR', 4]
       ])
         r.setAttribute(k, new T.BufferAttribute(new Float32Array((R + 1) * RN * s), s).setUsage(T.DynamicDrawUsage));
-      g.setIndex(groundIndex);
+      g.setIndex(groundIndex[(this.l = 0)]);
       r.setIndex(roadIndex);
       this.mesh = new T.Mesh(g, ground);
       this.road = RT.unseen(new T.Mesh(r, road));
       this.mesh.receiveShadow = this.road.receiveShadow = true;
-      this.mesh.castShadow = false;
+      this.mesh.frustumCulled = this.road.frustumCulled = false;
       this.group = new T.Group();
       this.group.add(this.mesh, this.road);
       this.group.matrixAutoUpdate = false;
@@ -957,8 +1095,6 @@ varying vec4 vR; uniform highp sampler2DArray uGA,uGN; uniform sampler2D uRD; ve
         c = G.color.array,
         k = G.aK.array,
         l2 = G.aL.array;
-      let lo = 1e9,
-        hi = -1e9;
       for (let side = 0; side < 2; side++) {
         const s = side ? 1 : -1,
           X = tmpX[side],
@@ -992,8 +1128,6 @@ varying vec4 vR; uniform highp sampler2DArray uGA,uGN; uniform sampler2D uRD; ve
             p[v] = X[q];
             p[v + 1] = h;
             p[v + 2] = -(r - 1) * RS;
-            if (h < lo) lo = h;
-            if (h > hi) hi = h;
             const ax = X[q + M] - X[q - M],
               ay = H[q + M] - H[q - M],
               az = -2 * RS,
@@ -1024,11 +1158,25 @@ varying vec4 vR; uniform highp sampler2DArray uGA,uGN; uniform sampler2D uRD; ve
         }
         yield;
       }
-      for (const a of ['position', 'normal', 'color', 'aK', 'aL']) G[a].needsUpdate = true;
-      this.mesh.geometry.boundingSphere = new T.Sphere(
-        new T.Vector3(0, (lo + hi) / 2, -CL / 2),
-        Math.hypot(1320, (hi - lo) / 2, CL)
-      );
+      for (let side = 0; side < 2; side++) {
+        const N = side * (R + 1) * M,
+          m = G.aM.array;
+        yield* slide(
+          R,
+          M - 1,
+          NEAR,
+          (r, c) => p[(N + r * M + c) * 3 + 1],
+          (r, c) => rowsBuf[side][r + 1].u[c],
+          (r, c, l, y) => (m[(N + r * M + c) * 3 + l] = y)
+        );
+      }
+      for (const a of ['position', 'normal', 'color', 'aK', 'aL', 'aM']) G[a].needsUpdate = true;
+      this.xa = this.ra = 1e9;
+      this.xb = this.rb = -1e9;
+      for (let v = 0; v < p.length; v += 3) {
+        if (p[v] < this.xa) this.xa = p[v];
+        if (p[v] > this.xb) this.xb = p[v];
+      }
       /* road ribbon */
       const Q = this.r.attributes,
         rp = Q.position.array,
@@ -1054,6 +1202,8 @@ varying vec4 vR; uniform highp sampler2DArray uGA,uGN; uniform sampler2D uRD; ve
             a = Math.abs(u),
             h = y - bk * u - (a > 4.9 ? (a > 6 ? 0.34 : 0.05) : 0.012 * a);
           rp[v * 3] = x + u * sec - x0;
+          this.ra = Math.min(this.ra, rp[v * 3]);
+          this.rb = Math.max(this.rb, rp[v * 3]);
           rp[v * 3 + 1] = h;
           rp[v * 3 + 2] = -r * RS;
           const L = Math.hypot(bk, 1, gy);
@@ -1073,7 +1223,6 @@ varying vec4 vR; uniform highp sampler2DArray uGA,uGN; uniform sampler2D uRD; ve
       if (ra[1] > ra[R * RN * 4 + 1])
         for (let v = 0; v < (R + 1) * RN; v++) if (ra[v * 4 + 1] < 3660) ra[v * 4 + 1] += 7320;
       for (const a of ['position', 'normal', 'color', 'aR']) Q[a].needsUpdate = true;
-      this.r.boundingSphere = new T.Sphere(new T.Vector3(roadX(d0 + CL / 2) - x0, roadY(d0 + CL / 2), -CL / 2), 110);
       this.group.position.set(x0, 0, -d0);
       this.group.updateMatrix();
       this.group.matrixWorldNeedsUpdate = true;
@@ -1122,41 +1271,40 @@ varying vec4 vR; uniform highp sampler2DArray uGA,uGN; uniform sampler2D uRD; ve
   }
 
   /* ---------- far ground, one piece per 768 m, all from the recorded land ---------- */
-  /* each piece is cut into three strips a side, so that only what the camera can see is drawn */
+  /* each piece is cut into three strips a side, so that only what the camera can see is drawn. Farther off each side is one strip */
   const FL = 768,
     FR = 48,
     FS = FL / FR,
     FU = [3, 14, 30, 50, 75, 105];
   {
-    const n = 114,
+    const n = 115,
       q = Math.log(7300 / 140) / (n - 1);
     for (let i = 0; i < n; i++) FU.push(140 * Math.exp(q * i));
   }
   const FM = FU.length,
-    FC = [0, FU.findIndex(u => u > 900), FU.findIndex(u => u > 2600), FM - 1],
-    FN = (FR + 1) * FM;
-  const farIndex = [0, 1].flatMap(sd =>
-    [0, 1, 2].map(k => {
-      const o = [],
-        B = sd * FN;
-      for (let r = 0; r < FR; r++)
-        for (let j = FC[k]; j < FC[k + 1]; j++) {
-          const a = B + r * FM + j,
-            b = a + 1,
-            c = a + FM,
-            e = c + 1;
-          sd ? o.push(a, b, c, b, e, c) : o.push(a, c, b, b, c, e);
-        }
-      if (sd && !k)
-        for (let r = 0; r < FR; r++) {
-          const a = r * FM,
-            b = FN + r * FM,
-            c = a + FM,
-            e = b + FM;
-          o.push(a, b, c, b, e, c);
-        }
-      return new T.BufferAttribute(new Uint16Array(o), 1);
-    })
+    FN = (FR + 1) * FM,
+    BANDS = [
+      [0, 56],
+      [56, 88],
+      [88, 120],
+      [0, 120]
+    ],
+    ONE = 2160; /* farther than this a side is one strip */
+  /* farIndex[side][strip][version] */
+  const farIndex = [0, 1].map(sd =>
+    BANDS.map(([a, b]) =>
+      FAR.skip.map(s => {
+        const o = plain(FR, b - a, s, !!sd, (r, c) => sd * FN + r * FM + a + c);
+        /* the ground under the road joins the two sides */
+        if (sd && !a)
+          for (let r = 0; r < FR; r++) {
+            const p = r * FM,
+              q = FN + r * FM;
+            o.push(p, q, p + FM, q, q + FM, p + FM);
+          }
+        return u16(o);
+      })
+    )
   );
   class FarChunk {
     constructor() {
@@ -1164,7 +1312,8 @@ varying vec4 vR; uniform highp sampler2DArray uGA,uGN; uniform sampler2D uRD; ve
       this.at = {
         position: new T.BufferAttribute(new Float32Array(n * 3), 3),
         aU: new T.BufferAttribute(new Float32Array(n), 1),
-        aIn: new T.BufferAttribute(new Float32Array(n), 1)
+        aIn: new T.BufferAttribute(new Float32Array(n), 1),
+        aM: new T.BufferAttribute(new Float32Array(n * 2), 2)
       };
       for (const a of Object.values(this.at)) a.setUsage(T.DynamicDrawUsage);
       {
@@ -1173,16 +1322,17 @@ varying vec4 vR; uniform highp sampler2DArray uGA,uGN; uniform sampler2D uRD; ve
       }
       this.group = new T.Group();
       this.group.matrixAutoUpdate = false;
-      this.parts = farIndex.map(ix => {
-        const g = new T.BufferGeometry();
-        for (const k in this.at) g.setAttribute(k, this.at[k]);
-        g.setIndex(ix);
-        g.boundingSphere = new T.Sphere();
-        const m = new T.Mesh(g, groundFar);
-        m.matrixAutoUpdate = false;
-        this.group.add(m);
-        return m;
-      });
+      this.parts = farIndex.flatMap(side =>
+        side.map(ix => {
+          const g = new T.BufferGeometry();
+          for (const k in this.at) g.setAttribute(k, this.at[k]);
+          g.setIndex(ix[0]);
+          const m = new T.Mesh(g, groundFar);
+          m.matrixAutoUpdate = m.frustumCulled = false;
+          this.group.add(m);
+          return { m, ix, l: 0 };
+        })
+      );
     }
     *build(i) {
       this.i = i;
@@ -1192,7 +1342,7 @@ varying vec4 vR; uniform highp sampler2DArray uGA,uGN; uniform sampler2D uRD; ve
         inn = this.at.aIn.array;
       for (let sd = 0; sd < 2; sd++) {
         const s = sd ? 1 : -1,
-          box = [0, 1, 2].map(() => [1e9, -1e9, 1e9, -1e9]);
+          part = BANDS.map((_, k) => Object.assign(this.parts[sd * 4 + k], { xa: 1e9, xb: -1e9 }));
         for (let r = 0; r <= FR; r++) {
           const d = d0 + r * FS,
             X = smoothX(d),
@@ -1207,28 +1357,31 @@ varying vec4 vR; uniform highp sampler2DArray uGA,uGN; uniform sampler2D uRD; ve
               w = x + s * lat(u, sec, (X - x) * s) - x0,
               h = landH(d, u * s) + y0 - (u < 14 ? 2 : 0);
             p[v * 3] = w;
-            p[v * 3 + 1] = (gone && u < 1120) || (u > bowl && u < 845) ? h - 600 : h;
+            p[v * 3 + 1] = h;
             p[v * 3 + 2] = -r * FS;
-            inn[v] = 1 - ss(end - 75, end - 15, u);
-            for (let k = 0; k < 3; k++)
-              if (j >= FC[k] && j <= FC[k + 1]) {
-                const b = box[k];
-                if (w < b[0]) b[0] = w;
-                if (w > b[1]) b[1] = w;
-                if (h < b[2]) b[2] = h;
-                if (h > b[3]) b[3] = h;
+            /* how far to sink out of the way of finer ground: under the ground near the road, and deep down where the gorge or the bowl at Bryce has its own */
+            inn[v] = (gone && u < 1120) || (u > bowl && u < 845) ? 6.7 : 1 - ss(end - 75, end - 15, u);
+            for (let k = 0; k < 4; k++)
+              if (j >= BANDS[k][0] && j <= BANDS[k][1]) {
+                part[k].xa = Math.min(part[k].xa, w);
+                part[k].xb = Math.max(part[k].xb, w);
               }
           }
           if (r % 6 === 5) yield;
         }
-        box.forEach((b, k) => {
-          const q = this.parts[sd * 3 + k].geometry.boundingSphere;
-          q.center.set((b[0] + b[1]) / 2, (b[2] + b[3]) / 2 - (k ? 0 : 40), -FL / 2);
-          q.radius = Math.hypot((b[1] - b[0]) / 2, (b[3] - b[2]) / 2 + (k ? 0 : 50), FL / 2);
-        });
         yield;
+        const N = sd * FN,
+          m = this.at.aM.array;
+        yield* slide(
+          FR,
+          FM - 1,
+          FAR,
+          (r, c) => p[(N + r * FM + c) * 3 + 1],
+          (r, c) => FU[c],
+          (r, c, l, y) => (m[(N + r * FM + c) * 2 + l] = y)
+        );
       }
-      this.at.position.needsUpdate = this.at.aIn.needsUpdate = true;
+      for (const k of ['position', 'aIn', 'aM']) this.at[k].needsUpdate = true;
       this.group.position.set(x0, 0, -d0);
       this.group.updateMatrix();
       this.group.matrixWorldNeedsUpdate = true;
@@ -1324,8 +1477,40 @@ varying vec4 vR; uniform highp sampler2DArray uGA,uGN; uniform sampler2D uRD; ve
     U.uCarD.value = d;
     let e = c;
     while (world.chunks.has(e + 1)) e++;
-    U.uNearEnd.value = (e + 1) * CL - d;
+    let b = c;
+    while (world.chunks.has(b - 1)) b--;
+    U.uNearEnd.value.set((e + 1) * CL - d, b * CL - d);
     return all ? 0 : 1; /* 1: there is more to build */
+  };
+  /* before every picture (seen.js): which sheets are in it, and each in the version for its distance */
+  let look = 1;
+  RT.seenGround = force => {
+    /* at an overlook there is time to look closely */
+    const want = RT.camState && RT.camState.vista ? 2.6 : 1;
+    look = force ? want : look + (want - look) * 0.05;
+    const d = U.uCarD.value,
+      fine = look / RT.wedge.lens,
+      away = (k, L) => Math.max(0, k.d0 - d, d - k.d0 - L);
+    U.uStep.value = fine;
+    for (const k of world.chunks.values()) {
+      const z = k.group.position.z;
+      k.mesh.visible = RT.inView(k.x0 + k.xa, k.x0 + k.xb, z - CL, z);
+      k.road.visible = RT.inView(k.x0 + k.ra, k.x0 + k.rb, z - CL, z);
+      const l = version(NEAR, away(k, CL));
+      if (l !== k.l) k.g.setIndex(groundIndex[(k.l = l)]);
+    }
+    for (const k of world.fars.values()) {
+      const a = away(k, FL),
+        one = a > ONE * fine,
+        x = k.group.position.x,
+        z = k.group.position.z;
+      k.parts.forEach((q, i) => {
+        q.m.visible = (i % 4 === 3) === one && RT.inView(x + q.xa, x + q.xb, z - FL, z);
+        if (!q.m.visible) return;
+        const l = version(FAR, Math.max(a, FU[BANDS[i % 4][0]] * 0.9));
+        if (l !== q.l) q.m.geometry.setIndex(q.ix[(q.l = l)]);
+      });
+    }
   };
   /* other long jobs, such as carving the gorge */
   const jobs = [];
@@ -1378,6 +1563,10 @@ varying vec4 vR; uniform highp sampler2DArray uGA,uGN; uniform sampler2D uRD; ve
     pinkRock,
     lat,
     mkIndex,
+    plain,
+    slide,
+    version,
+    BOWL_AT: BOWL,
     dropSide,
     dustC,
     rimOf,

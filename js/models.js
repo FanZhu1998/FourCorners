@@ -124,36 +124,40 @@
       g = M.groups[part],
       n = g.m.length,
       c = new Float32Array(n * 3),
-      k = new Float32Array(n * 3),
       cols = M.mats.map(m => {
         const d = dye[m.name] ?? m.col;
         return Array.isArray(d) ? d : lin(d);
       }),
-      worn = M.mats.map(m => RT.wears(m.name, name)),
-      s = new Float32Array(n);
-    if (!g.mended) mend(g);
-    for (let i = 0; i < n; i++) {
-      const m = M.mats[g.m[i]],
-        q = cols[g.m[i]];
-      c[i * 3] = q[0];
-      c[i * 3 + 1] = q[1];
-      c[i * 3 + 2] = q[2];
-      k[i * 3] = m.glow;
-      k[i * 3 + 1] = m.metal ? 1 + m.shine : m.shine;
-      k[i * 3 + 2] = lift + ((1 - lift) * g.a[i]) / 255;
-      s[i] = worn[g.m[i]];
+      o = new T.BufferGeometry();
+    for (let i = 0; i < n; i++) c.set(cols[g.m[i]], i * 3);
+    /* cars of one kind differ only in colour, so they share the rest */
+    if (!g.at || g.at.lift !== lift) {
+      if (!g.mended) mend(g);
+      const k = new Float32Array(n * 3),
+        s = new Float32Array(n),
+        worn = M.mats.map(m => RT.wears(m.name, name));
+      for (let i = 0; i < n; i++) {
+        const m = M.mats[g.m[i]];
+        k[i * 3] = m.glow;
+        k[i * 3 + 1] = m.metal ? 1 + m.shine : m.shine;
+        k[i * 3 + 2] = lift + ((1 - lift) * g.a[i]) / 255;
+        s[i] = worn[g.m[i]];
+      }
+      g.at = {
+        lift,
+        position: new T.BufferAttribute(g.p, 3),
+        normal: new T.BufferAttribute(g.n, 3),
+        aK: new T.BufferAttribute(k, 3),
+        aS: new T.BufferAttribute(s, 1)
+      };
+      if (g.b)
+        g.at.aV = new T.BufferAttribute(
+          Float32Array.from(g.b, v => v / 255),
+          1
+        );
     }
-    const o = new T.BufferGeometry();
-    o.setAttribute('position', new T.BufferAttribute(g.p, 3));
-    o.setAttribute('normal', new T.BufferAttribute(g.n, 3));
+    for (const k in g.at) if (k !== 'lift') o.setAttribute(k, g.at[k]);
     o.setAttribute('color', new T.BufferAttribute(c, 3));
-    o.setAttribute('aK', new T.BufferAttribute(k, 3));
-    o.setAttribute('aS', new T.BufferAttribute(s, 1));
-    if (g.b) {
-      const v = new Float32Array(n);
-      for (let i = 0; i < n; i++) v[i] = g.b[i] / 255;
-      o.setAttribute('aV', new T.BufferAttribute(v, 1));
-    }
     o.setIndex(new T.BufferAttribute(g.i, 1));
     o.computeBoundingSphere();
     o.computeBoundingBox();

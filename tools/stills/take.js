@@ -14,6 +14,7 @@ const OUT = path.join(__dirname, '..', 'out', 'stills');
   ]) {
     const { page, close } = await open({ width, height, dpr: 2 });
     await page.waitForFunction(() => window.RTgame && RTgame.mode === 'title', null, { timeout: 180000, polling: 200 });
+    await page.evaluate(() => RT.pace.finest());
     for (const [i, name] of ['co', 'ut', 'az'].entries()) {
       const png = await page.evaluate(async i => {
         START.go(i, true);

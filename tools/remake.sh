@@ -1,7 +1,7 @@
 #!/bin/sh
 # remake.sh: makes the game's models and pictures again, from nothing but the scripts in this folder.
 # usage: sh tools/remake.sh all
-#    or: sh tools/remake.sh land cliffs ground stuff clouds trees woods turf cars inside trains stills   (any, in this order)
+#    or: sh tools/remake.sh land cliffs ground stuff clouds trees woods turf cars lite inside trains stills   (any, in this order)
 # The results go straight into models/, tex/ and img/. Everything that is only needed on the way stays in tools/out.
 set -e
 cd "$(dirname "$0")/.."
@@ -59,6 +59,7 @@ trees() { # every tree, bush and flower by the road: tex/trees*.webp, models/tre
   $BLENDER tools/blender/forest.py
   $BLENDER tools/blender/rebough.py
   $BLENDER tools/blender/near.py
+  $BLENDER tools/blender/flat.py
 }
 woods() { # whole hillsides of trees: tex/woods*.webp
   $BLENDER tools/blender/wood.py
@@ -72,6 +73,9 @@ cars() { # models/wagon.json, camper.json, sedan.json, trailer.json
   for car in wagon camper sedan; do $BLENDER tools/blender/$car.py export; done
   DET=.5 $BLENDER tools/blender/trailer.py export # it is only ever seen in passing, so it needs less detail
 }
+lite() { # the cars with less detail, for farther off: models/*-lite.json
+  node tools/lite/lite.mjs
+}
 inside() { # what the driver sees: models/*-in.json
   for car in wagon camper sedan; do $BLENDER tools/blender/inside.py $car final; done
 }
@@ -84,5 +88,5 @@ stills() { # the pictures the start screen shows while the road loads, and the o
 }
 
 [ $# -gt 0 ] || { sed -n '2,5s/^# //p' "$0"; exit 1; }
-[ "$1" != all ] || set -- land cliffs ground stuff clouds trees woods turf cars inside trains stills
+[ "$1" != all ] || set -- land cliffs ground stuff clouds trees woods turf cars lite inside trains stills
 for step in "$@"; do echo "== $step"; "$step"; done

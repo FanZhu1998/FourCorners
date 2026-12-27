@@ -64,6 +64,16 @@ exports.open = async ({ width = 390, height = 844, dpr = 1 } = {}) => {
     acceptDownloads: true
   });
   const page = await context.newPage();
+  /* counts the shaders that are handed to the graphics chip */
+  await page.addInitScript(() => {
+    const gl = WebGL2RenderingContext.prototype,
+      link = gl.linkProgram;
+    window.shaders = 0;
+    gl.linkProgram = function (p) {
+      window.shaders++;
+      return link.call(this, p);
+    };
+  });
   const errors = [];
   page.on('pageerror', e => errors.push(e.message));
   page.on('console', m => m.type() === 'error' && !/Failed to load resource/.test(m.text()) && errors.push(m.text()));

@@ -52,7 +52,6 @@
     W = 1,
     H = 1,
     PR = 1,
-    maxPR = 2,
     quiet = 0,
     downloads = null,
     shot = null,
@@ -119,6 +118,7 @@
         'stuff',
         'terrain',
         'sky',
+        'shadows',
         'fx',
         'props',
         'trees',
@@ -129,10 +129,12 @@
         'car',
         'trains',
         'air',
+        'seen',
+        'pace',
         'audio'
       ].entries()) {
         await RTload(`js/${f}.js`);
-        bar(0.12 + i * 0.0132);
+        bar(0.12 + i * 0.0125);
         await tick();
       }
       if (!RT.SPEC[save.type]) save.type = 'wagon';
@@ -140,7 +142,7 @@
       const more = () => bar(0.36 + 0.04 * ++got);
       await Promise.all(
         [
-          RT.loadModel(save.type),
+          RT.loadCar(save.type, true),
           save.view === 1 ? RT.loadModel(save.type + '-in').catch(() => {}) : 0,
           RT.loadTrees(),
           RT.loadSky(),
@@ -181,17 +183,15 @@
       else if (!START.loaded()) await goState(START.i, 0.8);
       /* the other cars arrive while you look at the start screen */
       pin();
-      RT.warm = g => {
-        try {
-          const p = R.compileAsync(g, cam, scene);
-          p.catch(() => {});
-        } catch (e) {}
-      };
-      for (const k of [save.type + '-in', 'wagon', 'sedan', 'camper', 'trailer']) {
+      RT.warm = g => RT.pace.ready(g, scene, cam).catch(() => {});
+      for (const k of [save.type + '-in', 'wagon-lite', 'sedan-lite', 'camper-lite', 'trailer-lite']) {
         await RT.loadModel(k).catch(() => {});
         if (k === RT.car.type + '-in' && !RT.seatReady()) RT.fitCabin();
       }
-      if (RT.models.wagon && RT.models.sedan && RT.models.camper) RT.parkCars();
+      if (['wagon', 'sedan', 'camper'].every(k => RT.models[k + '-lite'])) {
+        RT.addJob(RT.parkCars());
+        RT.addJob(RT.hireCars());
+      }
       RT.loadTrains().catch(() => setTimeout(() => RT.loadTrains().catch(() => {}), 9000));
       try {
         downloads = !window.claude ? browserSave : claude.use ? await claude.use('downloads') : null;
@@ -218,16 +218,15 @@
     });
     R.outputColorSpace = T.LinearSRGBColorSpace;
     R.toneMapping = T.NoToneMapping;
-    R.shadowMap.enabled = true;
-    R.shadowMap.type = T.PCFShadowMap;
     R.info.autoReset = true;
     scene = new T.Scene();
     cam = new T.PerspectiveCamera(60, 1, 0.3, 12000);
     RT.world.scene = scene;
+    RT.shadows.start(R);
     RT.fx.start(R);
     RT.bakeLand(R);
     RT.makeSky(scene);
-    RT.setShadows(Math.min(R.capabilities.maxTextureSize, 2048));
+    RT.setShadows(1536);
     RT.makePlaces(scene);
     RT.forest.start(scene);
     RT.car.type = RT.SPEC[save.type] ? save.type : 'wagon';
@@ -242,16 +241,10 @@
     RT.sound.station = save.station;
     RT.sound.vol = save.music;
     RT.sound.fx = save.road;
-    /* as sharp as the phone's own screen, but never more dots than a big phone has, so large screens stay smooth */
+    /* how sharp the picture is, and with how many effects, is up to pace.js */
     const v = $('view');
-    maxPR = Math.max(
-      0.8,
-      Math.min(window.devicePixelRatio || 1, 3, Math.sqrt(4.2e6 / Math.max(1, v.clientWidth * v.clientHeight)))
-    );
-    PR = maxPR;
-    if (save.fit && save.fit.dpr === window.devicePixelRatio)
-      while (given < Math.min(save.fit.n - 1, 5)) give[given++]();
-    size();
+    delete save.fit;
+    RT.pace.start(R, v.clientWidth, v.clientHeight, { size, saved: save.pace, store: s => (save.pace = s) });
     new ResizeObserver(size).observe($('view'));
     on($('view'), 'webglcontextlost', e => {
       e.preventDefault();
@@ -280,8 +273,10 @@
     const c = $('view');
     W = Math.max(1, c.clientWidth);
     H = Math.max(1, c.clientHeight);
-    R.setPixelRatio(PR);
+    RT.pace.fits(W, H);
+    R.setPixelRatio(RT.pace.screen);
     R.setSize(W, H, false);
+    PR = RT.pace.dots;
     RT.sky.starMat.uniforms.uPR.value = PR;
   };
   /* move the car somewhere and build the country around it. It stops halfway if you have already picked another place */
@@ -323,7 +318,7 @@
     if (
       !(await arrive(
         s.d,
-        v => START.progress(from + (1 - from) * v),
+        v => START.progress(from + ((ready ? 1 : 0.88) - from) * v),
         () => n !== trip
       ))
     )
@@ -338,24 +333,54 @@
     cam.near = 0.3;
     RT.U.uTime.value = s.t;
     hour = want = s.hour;
-    V = V || new THREE.Vector3();
-    V.set(c.x + Math.sin(c.phi) * 26, c.y, -c.d - Math.cos(c.phi) * 26);
-    RT.U.uFog.value.z = RT.baseY(c.d);
-    RT.setHour(hour, V);
+    aimLight(c);
     for (let k = 0; k < 60; k++) RT.showCar(0.03, RT.light.night, s.t);
     RT.stepCam(cam, 0, W / H);
-    RT.updateLOD(c.d);
     RT.tickFeatures(s.t, 0.016, c);
     RT.tickHawks(s.t, 0.016, c.d, c.x, RT.light.night);
-    RT.forest.update(cam, true);
     RT.clearAir();
-    if (from) R.compile(scene, cam);
+    if (!ready) {
+      await prepare(v => START.progress(1 - 0.12 * (1 - v)));
+      if (n !== trip) return;
+    }
+    RT.seen(cam, true);
     draw();
     await tick();
     if (n !== trip) return;
     last = performance.now();
     mode = 'title';
     START.reveal(i);
+  };
+  /* light and shadows for this hour, around whatever the camera looks at */
+  let V = null;
+  const aimLight = c => {
+    V = V || new THREE.Vector3();
+    if (RT.camState.vista)
+      V.set(
+        (cam.position.x + c.x) / 2 - Math.sin(cam.rotation.y) * 18,
+        c.y,
+        (cam.position.z - c.d) / 2 - Math.cos(cam.rotation.y) * 18
+      );
+    else V.set(c.x + Math.sin(c.phi) * 26, c.y, -c.d - Math.cos(c.phi) * 26);
+    RT.setHour(hour, V);
+    RT.U.uFog.value.z = RT.baseY(c.d);
+  };
+  /* once, behind the still: get everything ready that the drive will ever draw, then see how much this phone can do */
+  let ready = false;
+  const prepare = async bar => {
+    ready = true;
+    const p = RT.pace;
+    try {
+      RT.seen(cam, true);
+      await p.ready(scene, scene, cam, v => bar(v * 0.8));
+      p.readyShade(cam);
+      bar(0.85);
+      await p.listen();
+      p.gauge(draw);
+    } catch (e) {
+      console.warn(e);
+    }
+    bar(1);
   };
   /* after a while on the start screen the still comes back and the drive starts over from it, so the view stays a good one */
   const again = async () => {
@@ -434,6 +459,13 @@
       vistaHour = null;
       lead = 0;
       await arrive(d);
+      if (!ready) {
+        aimLight(RT.car);
+        RT.showCar(0.03, RT.light.night, 0);
+        RT.camState.snap = true;
+        RT.stepCam(cam, 0, W / H);
+        await prepare(() => {});
+      }
       RT.car.set = 24.6;
       RT.car.v = quick ? 20 : 12;
       setSelf(false, true);
@@ -545,29 +577,33 @@
     void $('flash').offsetWidth;
     $('flash').classList.add('on');
     const s = RT.camState.vista.stop,
-      old = PR;
-    R.setPixelRatio(Math.min(3, Math.max(old, 1600 / H)));
-    R.setSize(W, H, false);
-    draw();
-    const src = $('view'),
       tall = H > W * 1.05,
       w = tall ? 1080 : 1350,
       h = tall ? 1350 : 1000,
+      m = 42,
+      pw = w - m * 2,
+      ph = h - m * 2,
+      { k: old, level } = RT.fx;
+    /* a photo gets all the light there is and a dot for every dot of the card, on any phone: it is only one picture */
+    RT.fx.k = 1;
+    RT.fx.set(3);
+    R.setPixelRatio(Math.min(3, Math.max(PR, pw / W, ph / H)));
+    R.setSize(W, H, false);
+    draw();
+    const src = $('view'),
       c = document.createElement('canvas');
     c.width = w;
     c.height = h;
-    const x = c.getContext('2d'),
-      m = 42;
+    const x = c.getContext('2d');
     x.fillStyle = '#f7eedb';
     x.fillRect(0, 0, w, h);
-    const pw = w - m * 2,
-      ph = h - m * 2,
-      k = Math.max(pw / src.width, ph / src.height),
+    const k = Math.max(pw / src.width, ph / src.height),
       sw = pw / k,
       sh = ph / k;
     x.drawImage(src, (src.width - sw) / 2, Math.max(0, (src.height - sh) * (tall ? 0.4 : 0.5)), sw, sh, m, m, pw, ph);
-    R.setPixelRatio(old);
-    R.setSize(W, H, false);
+    RT.fx.k = old;
+    RT.fx.set(level);
+    size();
     draw();
     /* name of the place, then a postmark with today's date */
     const g = x.createLinearGradient(0, h - m - 330, 0, h - m);
@@ -751,6 +787,8 @@
     RT.camState.side = studio.side;
     RT.camState.garage = true;
     RT.camState.look = 0.0;
+    for (const k in RT.SPEC)
+      RT.loadCar(k, true).catch(() => {}); /* the others are only on hand in their lighter versions until now */
     fillGarage();
     show('garage', true);
   };
@@ -788,7 +826,7 @@
   };
   const roofOf = () => 0xf3ead6;
   const dress = async () => {
-    await RT.loadModel(save.type);
+    await RT.loadCar(save.type, true);
     RT.dressCar(save.type, save.paint, roofOf(save.type, save.paint), true);
     store();
     RT.loadModel(save.type + '-in').catch(() => {});
@@ -1120,10 +1158,12 @@
   };
 
   /* ---------- every frame ---------- */
-  let V = null,
-    avg = 16,
-    cool = 180,
-    mph = -1;
+  let mph = -1;
+  /* the country ahead: first what grows close to the road, because you get there soonest, then the ground, then the rest */
+  const build = d => {
+    const ms = RT.pace.room;
+    RT.updatePlants(d, ms) || RT.updateGround(d, ms) || RT.runJobs(ms);
+  };
   const draw = () => {
     RT.renderMirror(R, scene, cam);
     RT.fx.render(scene, cam);
@@ -1134,21 +1174,22 @@
       last = now;
       return;
     }
+    const c = RT.car,
+      idle = paused || mode === 'moving';
+    /* a turn of a fast screen that gets no picture is a good moment to build */
+    if (!RT.pace.turn(idle)) return void (idle || build(c.d));
     const raw = now - last;
     last = now;
-    if (paused || mode === 'moving') return;
-    const dt = Math.min(0.05, raw / 1000);
+    if (idle) return;
+    const dt = Math.min(0.05, RT.pace.beat(raw) / 1000);
     if (dt <= 0) return;
-    const c = RT.car;
-    V = V || new THREE.Vector3();
     RT.U.uTime.value += dt;
     const n = Math.max(1, Math.ceil(dt / 0.017));
     for (let i = 0; i < n; i++) RT.stepCar(dt / n);
     RT.inTunnel = RT.TUNNELS.some(t => Math.abs((((c.d % RT.LOOP) + RT.LOOP) % RT.LOOP) - t) < 8);
-    RT.updateGround(c.d, 2.2) || RT.updatePlants(c.d, 2.2) || RT.runJobs(2.2);
+    if (RT.pace.every < 2) build(c.d);
     RT.updateFeatures(c.d);
     RT.updateRails(c.d);
-    RT.updateLOD(c.d);
     /* the hour follows the road unless you are holding it */
     if (mode === 'title') {
       since += dt;
@@ -1163,20 +1204,11 @@
     if (studio || vistaHour !== null || save.hold !== null) diff = ((((diff + 12) % 24) + 24) % 24) - 12;
     else if (Math.abs(diff) > 12) ((hour += Math.round(diff / 24) * 24), (diff = want - hour));
     hour += Math.abs(diff) < 0.01 ? diff : diff * (1 - Math.exp(-(vistaHour !== null ? 7 : 2.4) * dt));
-    V.set(c.x + Math.sin(c.phi) * 26, c.y, -c.d - Math.cos(c.phi) * 26);
-    if (RT.camState.vista)
-      V.set(
-        (cam.position.x + c.x) / 2 - Math.sin(cam.rotation.y) * 18,
-        c.y,
-        (cam.position.z - c.d) / 2 - Math.cos(cam.rotation.y) * 18
-      );
-    RT.setHour(hour, V);
-    RT.U.uFog.value.z = RT.baseY(c.d);
+    aimLight(c);
     const night = RT.light.night,
       t = RT.U.uTime.value;
     RT.showCar(dt, night, t);
     RT.stepCam(cam, dt, W / H);
-    RT.forest.update(cam);
     RT.tickFeatures(t, dt, c);
     RT.tickHawks(t, dt, c.d, c.x, night);
     RT.stepTraffic(dt, night);
@@ -1200,9 +1232,10 @@
         c.parked && c.park && c.park.stop.id === 'horseshoe' ? 0.4 : 0
       )
     });
+    RT.seen(cam);
     draw();
     if (mode === 'drive') hud(dt, c);
-    tune(raw);
+    RT.pace.tick(raw);
     saveT += dt;
     if (mode === 'drive' || mode === 'vista') {
       save.d = c.d % (RT.LOOP * 1000);
@@ -1232,77 +1265,6 @@
       }
     }
   };
-  /* keep it smooth on slower phones: give up a little at a time, first the last bit of sharpness, then the finest light in the air and fine shadows, then more sharpness,
-   and only then the mirrors on wet road and the light in the air. If a step
-   changes nothing, the phone is holding 30 frames by itself (low power mode), so put it back and leave things alone. The next visit starts near where this one ended */
-  let trial = null,
-    held30 = false,
-    given = 0;
-  const give = [
-    () => PR > 2.6 && setPR(2.5),
-    () => PR > 2.2 && setPR(2.1),
-    () => RT.fx.level > 2 && setFx(2),
-    () => PR > 1.8 && setPR(1.75),
-    () =>
-      RT.sky.size > 1024 &&
-      (() => {
-        const o = RT.sky.size;
-        RT.setShadows(1024);
-        return () => RT.setShadows(o);
-      })(),
-    () => PR > 1.45 && setPR(1.4),
-    () => RT.fx.level > 1 && setFx(1),
-    () =>
-      RT.detail > 0.6 &&
-      (() => {
-        RT.detail = 0.6;
-        return () => {
-          RT.detail = 1;
-        };
-      })(),
-    () => PR > 1.05 && setPR(1),
-    () => RT.fx.level > 0 && setFx(0),
-    () => PR > 0.8 && setPR(0.8)
-  ];
-  const setPR = v => {
-      const o = PR;
-      PR = v;
-      size();
-      return () => {
-        PR = o;
-        size();
-      };
-    },
-    setFx = l => {
-      const o = RT.fx.level;
-      RT.fx.set(l);
-      return () => RT.fx.set(o);
-    };
-  const tune = ms => {
-    if (ms > 250) return;
-    avg += (ms - avg) * 0.05;
-    if (--cool > 0) return;
-    cool = 60;
-    if (trial) {
-      if (avg > trial.avg * 0.94) {
-        trial.undo();
-        held30 = true;
-        save.fit.n = given - 1;
-        cool = 240;
-      }
-      trial = null;
-      return;
-    }
-    if ((held30 && avg < 40) || avg < 21) return;
-    let undo = null;
-    while (given < give.length && !undo) undo = give[given++]();
-    save.fit = { n: given, dpr: window.devicePixelRatio };
-    if (undo) {
-      trial = { avg, undo };
-      cool = 130;
-    }
-  };
-
   /* the page can be updated while it is open: come back to the same place on the road */
   const go = data => {
     if (go.done) return;
@@ -1323,7 +1285,13 @@
     begin,
     goState,
     openVista,
-    draw,
+    draw() {
+      RT.seen(cam, true);
+      draw();
+    },
+    get cam() {
+      return cam;
+    },
     set waited(v) {
       since = v;
     },
@@ -1331,7 +1299,7 @@
       return mode;
     },
     get state() {
-      return { hour, want, PR, avg, W, H };
+      return { hour, want, PR, W, H };
     },
     save
   };

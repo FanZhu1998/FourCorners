@@ -151,55 +151,93 @@
       seat: { eye: [-0.345, 1.115, 0.27], tall: [0.55, 0.385], wide: [0.44, -0.62] }
     }
   };
-  const mats = {},
-    wheels = {};
+  const mats = {};
   const matFor = (key, uni) => mats[key] || (mats[key] = [paintMat(key, uni), glassMat(key, uni)]);
+  /* Each car comes in up to three sizes of detail: 0, the whole model, only for the car you drive and only from close by; 1, a lighter one for the road;
+     2, everything in one plain piece, for far off */
+  RT.loadCar = (type, mine) =>
+    Promise.all([RT.loadModel(type + '-lite'), mine && type !== 'trailer' && RT.loadModel(type)]);
+  const layered = (g, sizes) => {
+    const o = { g, sizes, k: -1, inside: false };
+    /* inside: from the driver's seat only what can be seen past the dashboard is left */
+    o.show = (k, inside = false) => {
+      if (k === o.k && inside === o.inside) return;
+      o.k = k;
+      o.inside = inside;
+      sizes.forEach((list, i) => {
+        for (const m of list) m.visible = i === k && (!inside || !!m.userData.outside);
+      });
+    };
+    return o;
+  };
+  /* the plain one, and the shape of its shadow: the same without the windows (the triangles made of 'tint') */
+  const far = (file, dye, mat, body, sizes, o) => {
+    const m = (o.far = new T.Mesh(RT.modelGeo(file, 'far', dye), mat)),
+      { mats: list, groups } = RT.models[file],
+      tint = list.findIndex(q => q.name === 'tint'),
+      { i: ix, m: made } = groups.far;
+    m.receiveShadow = true;
+    body.add(m);
+    sizes[2].push(m);
+    o.dark = new T.BufferGeometry();
+    o.dark.setAttribute('position', m.geometry.attributes.position);
+    o.dark.setIndex(
+      new T.BufferAttribute(
+        ix.filter((_, k) => made[ix[k - (k % 3)]] !== tint),
+        1
+      )
+    );
+    o.dark.boundingSphere = m.geometry.boundingSphere;
+  };
   RT.buildCar = (type, paint, roof, uni) => {
     const own = !uni || uni === cu,
       key = own ? 'car' : 'carb',
       [mat, glass] = matFor(key, uni || cu),
       S = SPEC[type],
-      file = type,
       g = new T.Group(),
       body = new T.Group(),
-      dye = { paint, roof };
-    const m = new T.Mesh(RT.modelGeo(file, 'body', dye), mat);
-    m.castShadow = m.receiveShadow = true;
-    if (own) {
-      const n = sortSeen(m.geometry, S.cut);
-      m.onBeforeRender = () => {
-        if (m.inside) m.geometry.setDrawRange(0, n);
-      };
-      m.onAfterRender = () => m.geometry.setDrawRange(0, Infinity);
-    }
-    const gl = new T.Mesh(RT.modelGeo(file, 'glass'), glass);
-    gl.renderOrder = 1;
-    body.add(m, gl);
-    /* parts nobody in the driver's seat should see: the plain insides that show through the glass, and the windscreen's frame */ const inner =
-      [gl];
-    for (const n of ['fill', 'ws'])
-      if (RT.models[file].groups[n]) {
-        const o = new T.Mesh(RT.modelGeo(file, n, dye), mat);
-        o.castShadow = o.receiveShadow = true;
-        body.add(o);
-        inner.push(o);
-      }
+      dye = { paint, roof },
+      sizes = [[], [], []],
+      W = S.ax.flatMap(z =>
+        [-1, 1].map(s => {
+          const h = new T.Group();
+          h.position.set(s * S.tr, S.wheel, z);
+          h.add(new T.Group());
+          g.add(h);
+          return h;
+        })
+      );
     g.add(body);
-    const wg = wheels[file] || (wheels[file] = RT.modelGeo(file, 'wheel')),
-      W = [];
-    for (const z of S.ax)
-      for (const s of [-1, 1]) {
-        const h = new T.Group(),
-          spin = new T.Group(),
-          w = new T.Mesh(wg, mat);
-        w.castShadow = true;
-        if (s < 0) w.rotation.y = Math.PI;
-        spin.add(w);
-        h.position.set(s * S.tr, S.wheel, z);
-        h.add(spin);
-        g.add(h);
-        W.push(h);
+    for (const k of own ? [0, 1] : [1]) {
+      const file = k ? type + '-lite' : type,
+        put = (m, to = body) => {
+          m.renderOrder = own ? -6 : -1;
+          sizes[k].push(m);
+          to.add(m);
+          return m;
+        };
+      const m = put(new T.Mesh(RT.modelGeo(file, 'body', dye), mat));
+      m.receiveShadow = true;
+      if (!k) {
+        const n = sortSeen(m.geometry, S.cut);
+        m.userData.outside = true;
+        m.onBeforeRender = () => {
+          if (o.inside) m.geometry.setDrawRange(0, n);
+        };
+        m.onAfterRender = () => m.geometry.setDrawRange(0, Infinity);
       }
+      put(new T.Mesh(RT.modelGeo(file, 'glass'), glass)).renderOrder = 1;
+      /* the plain insides that show through the glass, and the windscreen's frame. The lighter model has them in one piece with the body */
+      for (const n of ['fill', 'ws'])
+        if (RT.models[file].groups[n]) put(new T.Mesh(RT.modelGeo(file, n, dye), mat)).receiveShadow = true;
+      const wheel = RT.modelGeo(file, 'wheel');
+      W.forEach((h, i) => {
+        if (!(i % 2)) put(new T.Mesh(wheel, mat), h.children[0]).rotation.y = Math.PI;
+        else put(new T.Mesh(wheel, mat), h.children[0]);
+      });
+    }
+    const o = layered(g, sizes);
+    far(type + '-lite', dye, mat, body, sizes, o);
     const blob = RT.unseen(new T.Mesh(new T.PlaneGeometry(2.7, S.L * 1.14).rotateX(-Math.PI / 2), blobMat));
     blob.position.y = 0.03;
     blob.renderOrder = 2;
@@ -213,20 +251,57 @@
       });
     const tails = lampAt(S.tail, 0xff2a12, 1.2),
       heads = lampAt(S.head, 0xffe9c0, 1.5);
-    return { g, body, inner, mesh: m, glass: gl, wheels: W, tails, heads, blob, S, type };
+    o.show(1);
+    return Object.assign(o, { body, wheels: W, tails, heads, blob, S, type });
   };
   /* a silver trailer for the traffic; it follows whatever tows it */
   RT.makeTrailer = uni => {
-    const o = new T.Group(),
-      m = new T.Mesh(RT.modelGeo('trailer', 'body'), matFor('carb', uni)[0]);
-    m.castShadow = m.receiveShadow = true;
-    m.position.z = 6.75;
-    o.add(m);
+    const g = new T.Group(),
+      mat = matFor('carb', uni)[0],
+      m = new T.Mesh(RT.modelGeo('trailer-lite', 'body'), mat),
+      sizes = [[], [m], []];
+    m.receiveShadow = true;
+    g.position.z = 6.75;
+    g.add(m);
     const b = RT.unseen(new T.Mesh(new T.PlaneGeometry(3.3, 7.2).rotateX(-Math.PI / 2), blobMat));
-    b.position.set(0, 0.03, 6.75);
+    b.position.y = 0.03;
     b.renderOrder = 2;
-    o.add(b);
+    g.add(b);
+    const o = layered(g, sizes);
+    far('trailer-lite', {}, mat, g, sizes, o);
+    o.show(1);
     return o;
+  };
+  /* before every picture (seen.js): each car in the detail that can be seen from here */
+  RT.parked = []; /* cars that stand beside the road: { o, on() } */
+  RT.seenCars = cam => {
+    const P = cam.position,
+      lens = RT.wedge.lens,
+      far = o => {
+        const e = o.g.matrixWorld.elements;
+        return Math.hypot(e[12] - P.x, e[13] - P.y, e[14] - P.z) * lens;
+      },
+      size = d => (d < 34 ? 1 : 2);
+    const me = RT.car.model;
+    if (me) {
+      const S = RT.camState,
+        inside = RT.car.view === 1 && !(S.vista || S.title || S.garage),
+        p = me.g.position,
+        d = Math.hypot(p.x - P.x, p.y - P.y, p.z - P.z) * lens;
+      me.show(inside || S.garage || d < 6.8 ? 0 : size(d), inside);
+    }
+    for (const o of RT.traffic.cars)
+      if (o.on) {
+        const k = size(far(o));
+        o.show(k);
+        if (o.tow) o.tow.show(k);
+      }
+    for (const q of RT.parked)
+      if (q.on()) {
+        const d = far(q.o);
+        q.o.g.visible = d < 1100;
+        q.o.show(size(d));
+      }
   };
   Object.assign(RT, { SPEC, cu, halo, glowTex, blobMat, paintMat });
 })();

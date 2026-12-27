@@ -173,11 +173,19 @@
     uHeadD: { value: V3(0, 0, -1) },
     uHeadI: { value: 0 },
     uCarD: { value: 0 },
-    uNearEnd: { value: 3000 },
+    uNearEnd: { value: new T.Vector2(3000, -400) } /* where the finer ground near the road ends, ahead and behind */,
+    uStep: { value: 1 } /* how much farther off than usual the ground gets plainer */,
     uHour: { value: 12 },
     uSunUp: { value: 1 },
     uGround: { value: V3(0.3, 0.2, 0.12) },
-    uCloudT: { value: V3(1, 1, 1) }
+    uCloudT: { value: V3(1, 1, 1) },
+    /* shadows (shadows.js): two pictures, how to read them, which of them count, and how soft the edges are */
+    uShA: { value: null },
+    uShB: { value: null },
+    uShM: { value: new T.Matrix4() },
+    uShC: { value: [0, 1, 2].map(() => new T.Matrix4()) },
+    uShK: { value: new T.Vector4() },
+    uShT: { value: new T.Vector2() }
   };
 
   const ATMOS = `
@@ -226,39 +234,14 @@ vec3 rtAround(vec3 d,float ro){ float w=.05+ro*ro*.85; vec3 s=rtSky(normalize(ve
   RT.foldHere = on =>
     (C.tonemapping_fragment = on ? '#ifdef USE_FOG\n gl_FragColor.rgb = rtTone( gl_FragColor.rgb );\n#endif' : '');
   RT.foldHere(true);
-  /* shadows fade out at the edge of the shadow box instead of ending in a line */
-  C.shadowmap_pars_fragment = C.shadowmap_pars_fragment
-    .replace('float shadow = 1.0;', 'float shadow = 1.0; vec3 rtSc = shadowCoord.xyz / shadowCoord.w;')
-    .replace(
-      /return shadow;\s*\}\s*vec2 cubeToUV/,
-      'vec2 rtE = smoothstep( vec2( 0. ), vec2( .14 ), min( rtSc.xy, 1. - rtSc.xy ) ); return mix( 1., shadow, rtE.x * rtE.y );\n}\nvec2 cubeToUV'
-    );
-
-  {
-    const a = C.shadowmap_pars_fragment,
-      i = a.indexOf('#if defined( SHADOWMAP_TYPE_PCF )'),
-      j = a.indexOf('#elif defined( SHADOWMAP_TYPE_PCF_SOFT )');
-    const T9 = [
-      [0, 0],
-      [-1, -1],
-      [0, -1],
-      [1, -1],
-      [-1, 0],
-      [1, 0],
-      [-1, 1],
-      [0, 1],
-      [1, 1]
-    ]
-      .map(([x, y]) => `texture2DCompare( shadowMap, shadowCoord.xy + vec2( ${x}., ${y}. ) * rtT, shadowCoord.z )`)
-      .join(' + ');
-    if (i > 0 && j > i)
-      C.shadowmap_pars_fragment =
-        a.slice(0, i) +
-        '#if defined( SHADOWMAP_TYPE_PCF )\n vec2 rtT = shadowRadius / shadowMapSize;\n shadow = ( ' +
-        T9 +
-        ' ) / 9.0;\n' +
-        a.slice(j);
-  }
+  /* how much of the sun gets here (shadows.js) */
+  C.lights_fragment_begin = C.lights_fragment_begin.replace(
+    'getDirectionalLightInfo( directionalLight, directLight );',
+    `getDirectionalLightInfo( directionalLight, directLight );
+#ifdef USE_FOG
+ if( receiveShadow ) directLight.color *= rtShade( vFogW + cameraPosition, inverseTransformDirection( normalize( vNormal ), viewMatrix ) );
+#endif`
+  );
 
   const LIGHT_EXTRA = `
 { vec3 wp=vFogW+cameraPosition;
@@ -363,6 +346,11 @@ vec3 rtAround(vec3 d,float ro){ float w=.05+ro*ro*.85; vec3 s=rtSky(normalize(ve
     m.customProgramCacheKey = () => 'rtg-' + key + (o.add ? '+' : '');
     return m;
   };
+
+  /* A phone needs a moment to get ready for a material it has not drawn yet. What only turns up somewhere along the way leaves a sample here, so that this can happen at the start (pace.js) */
+  RT.samples = new T.Group();
+  const speck = new T.PlaneGeometry(0.01, 0.01);
+  RT.sample = m => RT.samples.add(m.isMaterial ? new T.Mesh(speck, m) : m);
 
   /* ---------- pictures ---------- */
   RT.image = src =>

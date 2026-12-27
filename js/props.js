@@ -13,7 +13,6 @@
     mixc,
     rng,
     TAU,
-    DEG,
     U,
     Build,
     M4,
@@ -182,7 +181,8 @@
     return new Build().add(g, 0xffffff).done();
   };
   geo.rock = [3, 8, 17].map(k => [boulder(k, 3), boulder(k, 1)]);
-  {
+  /* desert plants come in two versions. The plain one is for farther off: the same shape in fewer, thicker pieces */
+  const yucca = plain => {
     const r = rng(3),
       b = new Build(),
       A = lin(0x6e7a4a),
@@ -191,12 +191,13 @@
       const a = r() * TAU,
         e = 0.25 + 1.1 * r(),
         l = 0.55 + 0.15 * r(),
-        w = 0.022,
+        w = plain ? 0.034 : 0.022,
         g = new T.BufferGeometry(),
         cx = Math.cos(a),
         cz = Math.sin(a),
         ce = Math.cos(e),
         se = Math.sin(e);
+      if (plain && i % 2) continue;
       g.setAttribute(
         'position',
         new T.Float32BufferAttribute(
@@ -210,14 +211,15 @@
       );
       b.add(g, (x, y) => mixc(A, B, clamp(y / 0.6)));
     }
-    if (r() < 2) {
-      b.add(cyl(0.012, 0.016, 1.25, 5), 0x9aa06a);
+    {
+      b.add(cyl(0.012, 0.016, 1.25, plain ? 3 : 5), 0x9aa06a);
       for (let i = 0; i < 54; i++) {
         const t = i / 54,
           a = i * 2.4,
           y = 0.72 + 0.54 * t,
           q = (0.075 * (1 - t) + 0.008) * (0.75 + 0.5 * r()),
-          w = 0.021 * (1 - 0.45 * t);
+          w = (plain ? 0.044 : 0.021) * (1 - 0.45 * t);
+        if (plain && i % 6) continue;
         b.add(
           new T.OctahedronGeometry(w, 0)
             .scale(1, 1.55, 1)
@@ -229,14 +231,16 @@
         );
       }
     }
-    geo.yucca = [b.done()];
-  }
+    return b.done();
+  };
+  geo.yucca = [yucca(false), yucca(true)];
   /* saguaros: ribbed columns with raised arms */
   {
     const G = (x, y) => mixc(lin(0x4f6b41), lin(0x93a565), sat(y * 0.9)),
       sag = (arms, n) => {
         const b = new Build(),
           far = n < 6,
+          last = n < 4 /* only a few pixels wide */,
           cap = (x, y, r) =>
             b.add(new T.SphereGeometry(r, n, far ? 2 : 4, 0, TAU, 0, Math.PI / 2).translate(x, y, 0), G);
         b.add(
@@ -259,7 +263,7 @@
           ),
           G
         );
-        cap(0, 0.955, 0.04);
+        if (!last) cap(0, 0.955, 0.04);
         for (const [y, out, top, rot] of arms) {
           const p = far
               ? [
@@ -276,9 +280,15 @@
                   [out, (y + top) / 2 + 0.03],
                   [out, top]
                 ],
-            a = pipe(p, t => 0.03 - 0.002 * t, far ? 4 : Math.max(5, n - 2), n > 7 ? 0.05 : 0);
+            a = pipe(
+              last ? [p[0], p[2], p[3]] : p,
+              t => 0.03 - 0.002 * t,
+              last ? 3 : far ? 4 : Math.max(5, n - 2),
+              n > 7 ? 0.05 : 0
+            );
           a.rotateY(rot);
           b.add(a, G);
+          if (last) continue;
           const c = new T.SphereGeometry(
             0.028,
             far ? 4 : Math.max(5, n - 2),
@@ -311,10 +321,10 @@
         [0.62, 0.12, 0.86, 4.9]
       ]
     ];
-    geo.saguaro = A.map(a => [sag(a, 10), sag(a, 5)]);
+    geo.saguaro = A.map(a => [sag(a, 10), sag(a, 5), sag(a, 3)]);
   }
   /* ocotillo: a sheaf of thin thorny wands, each with a flame of red flowers at its tip */
-  {
+  const ocotillo = plain => {
     const b = new Build(),
       r = rng(8),
       G = lin(0x59603f),
@@ -325,34 +335,35 @@
         l = (0.1 + 0.34 * Math.sqrt(i / 17)) * (0.85 + 0.3 * r()),
         h = 0.72 + 0.3 * r(),
         w = (r() - 0.5) * 0.1,
-        g = pipe(
-          [
-            [0, 0],
-            [l * 0.3, h * 0.36, w * 0.3],
-            [l * 0.72, h * 0.74, w],
-            [l, h, w * 0.6]
-          ],
-          t => 0.0115 - t * 0.0075,
-          3
-        );
+        way = [
+          [0, 0],
+          [l * 0.3, h * 0.36, w * 0.3],
+          [l * 0.72, h * 0.74, w],
+          [l, h, w * 0.6]
+        ];
+      if (plain && i % 3 === 1) continue;
+      const g = pipe(plain ? [way[0], way[2], way[3]] : way, t => (plain ? 1.35 : 1) * (0.0115 - t * 0.0075), 3);
       g.rotateY(a);
       b.add(g, (x, y) => mixc(G, H, y));
       const c = Math.cos(a),
         s = Math.sin(a),
         X = c * l + s * w * 0.6,
         Z = -s * l + c * w * 0.6;
-      for (let k = 0; k < 3; k++)
-        b.add(
-          new T.OctahedronGeometry(0.013 - k * 0.003, 0)
-            .scale(1, 2.6, 1)
-            .translate(X + c * k * 0.006, h + 0.018 + k * 0.026, Z - s * k * 0.006),
-          F
-        );
+      if (plain) b.add(new T.TetrahedronGeometry(0.022, 0).scale(1, 3, 1).translate(X, h + 0.04, Z), F);
+      else
+        for (let k = 0; k < 3; k++)
+          b.add(
+            new T.OctahedronGeometry(0.013 - k * 0.003, 0)
+              .scale(1, 2.6, 1)
+              .translate(X + c * k * 0.006, h + 0.018 + k * 0.026, Z - s * k * 0.006),
+            F
+          );
     }
-    geo.ocotillo = [b.done()];
-  }
+    return b.done();
+  };
+  geo.ocotillo = [ocotillo(false), ocotillo(true)];
   /* cholla: a dark trunk and a crown of short joints, each one furred with pale spines */
-  {
+  const cholla = plain => {
     const b = new Build(),
       r = rng(21),
       C = shade(0x8f7f3e, 0xf3e8ae, 0.32, 0.98),
@@ -361,20 +372,22 @@
       Q = new T.Quaternion(),
       D = new T.Vector3(),
       one = new T.Vector3(1, 1, 1);
-    b.add(cyl(0.03, 0.046, 0.46, 5), 0x3b2d20);
+    b.add(cyl(0.03, 0.046, 0.46, plain ? 3 : 5), 0x3b2d20);
     const joint = (x, y, z, a, e, l, w) => {
       D.set(Math.cos(a) * Math.cos(e), Math.sin(e), Math.sin(a) * Math.cos(e));
       M.compose(new T.Vector3(x, y, z).addScaledVector(D, l / 2), Q.setFromUnitVectors(up, D), one);
       b.add(
-        new T.LatheGeometry(
-          [
-            [0.001, -0.5 * l],
-            [w * 0.92, -0.5 * l + w * 0.6],
-            [w, 0.5 * l - w * 0.8],
-            [0.001, 0.5 * l]
-          ].map(q => new T.Vector2(q[0], q[1])),
-          5
-        ),
+        plain
+          ? new T.OctahedronGeometry(1, 0).scale(w * 1.15, l * 0.56, w * 1.15)
+          : new T.LatheGeometry(
+              [
+                [0.001, -0.5 * l],
+                [w * 0.92, -0.5 * l + w * 0.6],
+                [w, 0.5 * l - w * 0.8],
+                [0.001, 0.5 * l]
+              ].map(q => new T.Vector2(q[0], q[1])),
+              5
+            ),
         C,
         { m: M }
       );
@@ -387,16 +400,19 @@
       for (let k = 0; k < 2; k++)
         joint(q[0], q[1], q[2], a + (k ? 0.75 : -0.75) + (r() - 0.5) * 0.6, 0.35 + 0.9 * r(), 0.13 + 0.08 * r(), 0.043);
     }
-    geo.cholla = [b.done()];
-  }
+    return b.done();
+  };
+  geo.cholla = [cholla(false), cholla(true)];
   /* prickly pear: flat round pads, new ones growing from the rims of the old, some with fruit */
-  {
+  const prickly = plain => {
     const b = new Build(),
       r = rng(33),
       P = shade(0x4f6d43, 0xa0b469, 0, 0.72),
       pad = (x, y, z, w, tilt, ry) => {
         const m = new T.Matrix4().makeRotationY(ry).multiply(new T.Matrix4().makeRotationZ(tilt)).setPosition(x, y, z);
-        b.add(new T.SphereGeometry(w, 8, 4).scale(1, 1.22, 0.2).translate(0, w * 1.1, 0), P, { m });
+        b.add(new T.SphereGeometry(w, plain ? 5 : 8, plain ? 2 : 4).scale(1, 1.22, 0.2).translate(0, w * 1.1, 0), P, {
+          m
+        });
         return m;
       },
       V = new T.Vector3();
@@ -409,12 +425,13 @@
           w = 0.15;
         V.set(Math.sin(t) * w, w * 1.1 + Math.cos(t) * w * 1.16, 0).applyMatrix4(m);
         if (V.y < 0.5) pad(V.x, V.y, V.z, 0.105 + 0.035 * r(), -t * 0.8, ry + (r() - 0.5) * 0.9);
-        if (r() < 0.5)
+        if (r() < 0.5 && !plain)
           b.add(new T.OctahedronGeometry(0.022, 0).scale(1, 1.6, 1).translate(V.x, V.y + 0.24, V.z), 0xa8324a);
       }
     }
-    geo.prickly = [b.done()];
-  }
+    return b.done();
+  };
+  geo.prickly = [prickly(false), prickly(true)];
 
   /* ---------- red rock forms ---------- */
   const K = (r, s = 0, c = 0) => [r, s, c];
@@ -647,11 +664,10 @@
   };
   geo.hoodoo = [0, 1, 2, 3].map(s => [hoodoo(s, 14, 26, true), hoodoo(s, 6, 9)]);
   /* the same pillars for places nobody gets close to */
-  geo.spire = [0, 1, 2, 3].map(s => [hoodoo(s, 8, 14, true), hoodoo(s, 6, 9)]);
 
   /* ---------- materials ---------- */
   const SWAY = `#ifdef USE_INSTANCING
- { float ph=instanceMatrix[3][0]*.21+instanceMatrix[3][2]*.13; float q=transformed.y*transformed.y; float w=sin(uTime*1.25+ph)*.018+sin(uTime*2.9+ph*2.1)*.007; transformed.x+=w*q; transformed.z+=w*.6*q; }
+ { vec2 wo=(modelMatrix*vec4(instanceMatrix[3].xyz,1.)).xz; float ph=wo.x*.21+wo.y*.13; float q=transformed.y*transformed.y; float w=sin(uTime*1.25+ph)*.018+sin(uTime*2.9+ph*2.1)*.007; transformed.x+=w*q; transformed.z+=w*.6*q; }
 #endif`;
   const grassy = RT.lit('grassy', {
     ro: 0.55,
@@ -725,22 +741,22 @@
   });
   RT.mats = { grassy, stiff, built, rockI, stone };
 
-  /* ---------- planting: pools of instanced meshes shared by the ground pieces ---------- */
+  /* ---------- stones, cacti, posts and poles ---------- */
+  /* cap: how many one piece of ground may have. near: from here on it is the plainer model, and then the plainest. gone: past this it is not drawn. most: how many can be in sight at once */
   const SP = {
-    rock: { cap: 70, mat: stone, far: 70, cast: 1, gone: 620, vary: 3 },
-    saguaro: { cap: 26, mat: pleat, far: 64, cast: 1, gone: 1500, vary: 4 },
-    ocotillo: { cap: 26, mat: stiff, far: 1e9, cast: 1, gone: 260 },
-    cholla: { cap: 44, mat: furry, far: 1e9, cast: 1, gone: 190 },
-    prickly: { cap: 44, mat: pads, far: 1e9, cast: 0, gone: 150 },
-    yucca: { cap: 60, mat: grassy, far: 1e9, cast: 0, gone: 300 },
-    hoodoo: { cap: 70, mat: rockI, far: 90, cast: 1, vary: 4, gone: 2600 },
-    spire: { cap: 120, mat: rockI, far: 120, cast: 1, vary: 4, gone: 2600 },
-    post: { cap: 60, mat: built, far: 1e9, cast: 1, gone: 430 },
-    rail: { cap: 26, mat: built, far: 1e9, cast: 1, gone: 760 },
-    pole: { cap: 4, mat: built, far: 1e9, cast: 1, gone: 1900 },
-    refl: { cap: 12, mat: built, far: 1e9, cast: 0, gone: 330 },
-    grass: { cap: 1500, near: 1, vary: 3 },
-    flower: { cap: 190, near: 1, vary: 4 }
+    rock: { cap: 70, mat: stone, near: [34], gone: 640, vary: 3, cast: 1, most: 260 },
+    saguaro: { cap: 26, mat: pleat, near: [40, 170], gone: 1700, vary: 4, cast: 1, most: 420 },
+    ocotillo: { cap: 26, mat: stiff, near: [30], gone: 620, cast: 1, most: 110 },
+    cholla: { cap: 44, mat: furry, near: [24], gone: 380, cast: 1, most: 170 },
+    prickly: { cap: 44, mat: pads, near: [20], gone: 260, most: 130 },
+    yucca: { cap: 60, mat: grassy, near: [20], gone: 330, most: 240 },
+    hoodoo: { cap: 70, mat: rockI, near: [70], gone: 2800, vary: 4, cast: 1, most: 260 },
+    post: { cap: 60, mat: built, gone: 470, cast: 1, most: 380, tall: 1 },
+    rail: { cap: 26, mat: built, gone: 800, cast: 1, most: 220, tall: 1 },
+    pole: { cap: 4, mat: built, gone: 2100, cast: 1, most: 90, tall: 1 },
+    refl: { cap: 12, mat: built, gone: 420, most: 90, tall: 1 },
+    grass: { cap: 1500, patch: 1, vary: 3 },
+    flower: { cap: 190, patch: 1, vary: 4 }
   };
   {
     const wood = 0x8d7b66;
@@ -773,40 +789,57 @@
         .done(true)
     ];
   }
-  /* grass and flowers are cut from the painted picture once it has arrived */
+  /* grass and flowers are cut from the painted picture once it has arrived. The second version of the grass is for farther off and has two leaves out of three */
   RT.readyTufts = () => {
-    geo.grass = ['grass0', 'grass1', 'grass2'].map(k => [RT.tuftGeo(k, 4, 1.15)]);
+    geo.grass = ['grass0', 'grass1', 'grass2'].map(k => {
+      const g = RT.tuftGeo(k, 4, 1.15),
+        o = new T.BufferGeometry();
+      for (const a in g.attributes) o.setAttribute(a, g.attributes[a]);
+      o.setIndex(new T.BufferAttribute(g.index.array.slice(0, g.index.count / 1.5), 1));
+      return [g, o];
+    });
     geo.flower = ['paint', 'lupine', 'daisy', 'aster'].map(k => [RT.tuftGeo(k, 9, 1.7, 1.15, 0.72, 2)]);
     SP.grass.mat = SP.flower.mat = RT.forest.tuftMat;
   };
-  const pools = {},
-    white = new Float32Array(3).fill(1);
+  const pools = {};
   const variants = k => {
     const g = geo[k];
     return SP[k].vary ? g.map(q => (Array.isArray(q) ? q : [q])) : [g];
   };
-  const make = (k, v) => {
-    const s = SP[k],
-      g = variants(k)[v],
-      hi = new T.InstancedMesh(g[0], s.mat, s.cap);
-    hi.instanceMatrix.setUsage(T.DynamicDrawUsage);
-    hi.instanceColor = new T.InstancedBufferAttribute(new Float32Array(s.cap * 3).fill(1), 3);
-    hi.castShadow = !!s.cast;
-    hi.receiveShadow = true;
-    hi.matrixAutoUpdate = false;
-    if (s.near || s.gone < 310) RT.unseen(hi);
-    const o = { k, v, hi, lo: null, n: 0 };
-    if (g[1]) {
-      o.lo = new T.InstancedMesh(g[1], s.mat, s.cap);
-      o.lo.instanceMatrix = hi.instanceMatrix;
-      o.lo.instanceColor = hi.instanceColor;
-      o.lo.matrixAutoUpdate = false;
-    }
-    return o;
+  const many = (g, mat, n) => {
+    const m = new T.InstancedMesh(g, mat, n);
+    m.instanceMatrix.setUsage(T.DynamicDrawUsage);
+    m.instanceColor = new T.InstancedBufferAttribute(new Float32Array(n * 3).fill(1), 3).setUsage(T.DynamicDrawUsage);
+    m.matrixAutoUpdate = false;
+    m.receiveShadow = true;
+    m.renderOrder = -3; /* before the ground behind it (seen.js) */
+    return m;
   };
+  /* what stands on one piece of ground: for grass a mesh of its own, for the rest just a list */
   const take = (k, v = 0) => {
-    const p = pools[k + v] || (pools[k + v] = []);
-    const o = p.pop() || make(k, v);
+    const p = pools[k + v] || (pools[k + v] = []),
+      s = SP[k];
+    let o = p.pop();
+    if (!o) {
+      o = { k, v };
+      if (s.patch) {
+        const [a, b] = variants(k)[v];
+        o.hi = RT.unseen(many(a, s.mat, s.cap));
+        if (b) {
+          o.lo = RT.unseen(new T.InstancedMesh(b, s.mat, s.cap));
+          o.lo.instanceMatrix = o.hi.instanceMatrix;
+          o.lo.instanceColor = o.hi.instanceColor;
+          o.lo.matrixAutoUpdate = false;
+          o.lo.receiveShadow = true;
+          o.lo.renderOrder = -3;
+        }
+        o.M = o.hi.instanceMatrix.array;
+        o.C = o.hi.instanceColor.array;
+      } else {
+        o.M = new Float32Array(s.cap * 16);
+        o.C = new Float32Array(s.cap * 3).fill(1);
+      }
+    }
     o.n = 0;
     return o;
   };
@@ -831,8 +864,8 @@
     MX[13] = y;
     MX[14] = z;
     MX[15] = 1;
-    o.hi.instanceMatrix.array.set(MX, o.n * 16);
-    const q = o.hi.instanceColor.array,
+    o.M.set(MX, o.n * 16);
+    const q = o.C,
       i = o.n * 3;
     q[i] = r;
     q[i + 1] = g;
@@ -840,15 +873,26 @@
     o.n++;
   };
 
-  const wireGeo = () => {
-    const g = new T.BufferGeometry();
-    g.setAttribute('position', new T.BufferAttribute(new Float32Array(3 * 2 * 420), 3).setUsage(T.DynamicDrawUsage));
-    return g;
-  };
-  const wireMat = new T.LineBasicMaterial({ color: 0x2a2523, transparent: true, opacity: 0.62 });
-  wireMat.onBeforeCompile = sh => Object.assign(sh.uniforms, U);
-  wireMat.customProgramCacheKey = () => 'wire';
-  const wirePool = [];
+  /* wires between the poles: every piece keeps its own points, and all of those near enough are drawn together */
+  const WIRES = 1050,
+    WP = 3 * 3 * 8 * 2,
+    wires = (() => {
+      const g = new T.BufferGeometry(),
+        m = new T.LineBasicMaterial({ color: 0x2a2523, transparent: true, opacity: 0.62 });
+      g.setAttribute('position', new T.BufferAttribute(new Float32Array(WP * 3 * 13), 3).setUsage(T.DynamicDrawUsage));
+      m.onBeforeCompile = sh => {
+        Object.assign(sh.uniforms, U);
+        sh.fragmentShader = sh.fragmentShader.replace(
+          '#include <opaque_fragment>',
+          `diffuseColor.a*=1.-smoothstep(${WIRES - 450}.,${WIRES - 50}.,length(vFogW));\n#include <opaque_fragment>`
+        );
+      };
+      m.customProgramCacheKey = () => 'wire';
+      const o = new T.LineSegments(g, m);
+      o.frustumCulled = false;
+      o.matrixAutoUpdate = false;
+      return o;
+    })();
 
   const b0 = {},
     W = [0, 0, 0, 0, 0, 0, 0],
@@ -892,7 +936,7 @@
     sh0 = [0, 0, 0];
   const hills = function* (c, r, d0, x0) {
     const F = RT.forest;
-    F.rest(c);
+    F.rest();
     if (!RT.LAND.cover) return;
     const m0 = mod(d0, LOOP),
       n = m0 > 27800 || m0 < 8900 ? 6200 : 2600;
@@ -928,7 +972,7 @@
         k = v < 0.42 ? 4 : v < 0.72 ? 5 : 6;
         h = 9 + 12 * r() * r() + 3 * r();
       }
-      F.add(c, k, roadX(d) + s * w - x0, y - h * 0.02, d0 - d, h, j, j, j, sh0);
+      F.add(k, roadX(d) + s * w - x0, y - h * 0.02, d0 - d, h, j, j, j, sh0);
     }
   };
   const plant = function* (c, near) {
@@ -1029,18 +1073,19 @@
         }
     } else {
       const bysign = (p, w) => p.s > 0 && p.u < w && RT.SIGNS.some(q => m(p.d) > q - 80 && m(p.d) < q + 10);
-      const FO = RT.forest,
-        KN = {
-          aspen: [0, 0.34, 1, 0.58, 2, 0.87, 3, 1],
-          spruce: [4, 0.42, 5, 0.72, 6, 1],
-          pine: [7, 0.5, 8, 1],
-          snag: [9, 1],
-          cotton: [10, 0.55, 11, 1],
-          juniper: [12, 0.5, 13, 1],
-          palo: [14, 0.5, 15, 1],
-          sage: [16, 0.5, 17, 1],
-          brush: [18, 1]
-        };
+      const FO = RT.forest;
+      FO.begin();
+      const KN = {
+        aspen: [0, 0.34, 1, 0.58, 2, 0.87, 3, 1],
+        spruce: [4, 0.42, 5, 0.72, 6, 1],
+        pine: [7, 0.5, 8, 1],
+        snag: [9, 1],
+        cotton: [10, 0.55, 11, 1],
+        juniper: [12, 0.5, 13, 1],
+        palo: [14, 0.5, 15, 1],
+        sage: [16, 0.5, 17, 1],
+        brush: [18, 1]
+      };
       const tree = (k, p, h, t) => {
         const j = 0.86 + 0.28 * r(),
           v = r();
@@ -1054,7 +1099,6 @@
         let e = 0;
         while (v > q[e + 1]) e += 2;
         FO.add(
-          c,
           q[e],
           p.x - x0,
           p.y - h * 0.015,
@@ -1300,7 +1344,7 @@
               dy = roadY(d + RS) - roadY(d),
               dz = X1[2] - q[2],
               L = Math.hypot(dx, dy, dz),
-              M = o.hi.instanceMatrix.array,
+              M = o.M,
               i = o.n * 16,
               sc = L / RS;
             const zx = -dx / L,
@@ -1349,8 +1393,7 @@
               q = side(Math.min(d, d0 + CL - 0.01), rl && rl.u < 0 && rl.u > -24 ? -25.5 : -19);
             return [q[0], q[1], q[2], roadT(d)];
           };
-        const w = wirePool.pop() || new T.LineSegments(wireGeo(), wireMat),
-          P = w.geometry.attributes.position.array;
+        const P = c.wire || (c.wire = new Float32Array(WP * 3));
         let v = 0;
         const ps = [0, 1, 2, 3].map(at);
         for (let k = 0; k < 3; k++) {
@@ -1375,37 +1418,29 @@
             }
           }
         }
-        w.geometry.setDrawRange(0, v / 3);
-        w.geometry.attributes.position.needsUpdate = true;
-        w.geometry.boundingSphere = new T.Sphere(new T.Vector3(ps[1][0], ps[1][1] + 6, -CL / 2), 110);
-        w.matrixAutoUpdate = false;
-        c.wire = w;
-        c.group.add(w);
+        c.wired = true;
       }
     }
     if (!near) {
       yield* hills(c, r, d0, x0);
-      RT.forest.finish(c, c.mesh.geometry.boundingSphere);
-    }
-    for (const o of list)
-      if (!o.on) {
-        o.on = true;
-        o.hi.count = o.n;
-        if (o.lo) o.lo.count = o.n;
+      RT.forest.finish(c);
+    } else
+      for (const o of list) {
         o.hi.instanceMatrix.needsUpdate = true;
         o.hi.instanceColor.needsUpdate = true;
-        o.hi.boundingSphere = c.mesh.geometry.boundingSphere;
-        if (o.lo) o.lo.boundingSphere = c.mesh.geometry.boundingSphere;
-        c.group.add(o.hi);
-        if (o.lo) c.group.add(o.lo);
+        for (const m of [o.hi, o.lo])
+          if (m) {
+            m.visible = m.frustumCulled = false;
+            c.group.add(m);
+          }
       }
+    stale = true;
   };
   RT.bendNear = d => Math.abs(mod(d - RT.BEND_D + LOOP / 2, LOOP) - LOOP / 2) < RT.BEND_R + 70;
   const drop = (c, l) => {
     for (const o of l) {
-      c.group.remove(o.hi);
+      if (o.hi) c.group.remove(o.hi);
       if (o.lo) c.group.remove(o.lo);
-      o.on = false;
       give(o);
     }
     l.length = 0;
@@ -1413,7 +1448,7 @@
   RT.world.plant = (c, near) => {
     c.live = c.live || [];
     c.near = c.near || [];
-    if (!near) c.hasNear = false;
+    if (!near) c.hasNear = c.wired = false;
     return plant(c, near);
   };
   RT.world.offChunk = c => {
@@ -1421,11 +1456,8 @@
     drop(c, c.live || []);
     drop(c, c.near || []);
     RT.forest.drop(c);
-    if (c.wire) {
-      c.group.remove(c.wire);
-      wirePool.push(c.wire);
-      c.wire = null;
-    }
+    c.wired = false;
+    stale = true;
   };
   RT.detail = 1;
   let nj = null;
@@ -1433,18 +1465,19 @@
     const a = c.d0 - d;
     return a > 0 ? a : Math.max(0, -a - CL);
   };
-  /* grass and flowers for the pieces close to the car */
+  /* grass and flowers for the pieces close to the car. They are ready well before they grow in, which happens this many metres off */
+  const lawn = () => 155 * RT.detail;
   RT.updatePlants = (d, ms = 2) => {
     const end = performance.now() + ms;
     for (const c of RT.world.chunks.values())
-      if (c.hasNear && away(c, d) > 230) {
+      if (c.hasNear && away(c, d) > 240) {
         drop(c, c.near);
         c.hasNear = false;
       }
     do {
       if (!nj) {
         let b = null,
-          bd = 160 * RT.detail;
+          bd = lawn() + 50;
         for (const c of RT.world.chunks.values())
           if (!c.hasNear) {
             const a = away(c, d);
@@ -1461,21 +1494,133 @@
     } while (performance.now() < end);
     return 1;
   };
-  RT.updateLOD = d => {
+
+  /* ---------- what is worth drawing from here ---------- */
+  /* One mesh for each shape and size of detail holds all those in sight, from every piece of ground. It is filled again whenever the camera has moved a little:
+     each thing by its own distance, and each one grows out of the ground as it comes into range, so nothing ever switches on */
+  const crowds = {},
+    herd = new T.Group();
+  herd.matrixAutoUpdate = false;
+  const crowd = (k, v) => {
+    const s = SP[k],
+      g = variants(k)[v],
+      small = s.gone < 440,
+      o = { s, lv: g.map(q => many(q, s.mat, s.most)), n: g.map(() => 0), cast: 0 };
+    /* its shadow only needs the plainest version */
+    if (s.cast) o.sh = RT.casts(o.lv[0], { geo: g[g.length - 1], own: 120, on: () => true });
+    for (const m of o.lv) {
+      m.frustumCulled = false;
+      if (small) RT.unseen(m);
+      herd.add(m);
+    }
+    return o;
+  };
+  let stale = true;
+  const at = new T.Vector3(1e9, 0, 0),
+    was = [0, 0];
+  RT.seenThings = (cam, force) => {
+    RT.forest.uLawn.value.set(0.66 * lawn(), lawn());
+    const P = cam.position,
+      { lens, fx, fz, spread } = RT.wedge;
+    if (!stale && !force && P.distanceToSquared(at) < 6 && fx * was[0] + fz * was[1] > 0.9976) return;
+    stale = false;
+    at.copy(P);
+    was[0] = fx;
+    was[1] = fz;
+    if (!herd.parent) {
+      for (const k in SP)
+        variants(k).forEach((g, v) => {
+          if (SP[k].patch) RT.sample(many(g[0], SP[k].mat, 1));
+          else crowds[k + v] = crowd(k, v);
+        });
+      RT.world.scene.add(herd, wires);
+    }
+    const ox = Math.round(P.x),
+      oz = Math.round(P.z),
+      px = P.x - ox,
+      pz = P.z - oz,
+      cs = RT.wedge.all ? -2 : Math.cos(Math.min(1.5, Math.atan(spread) + 0.1)),
+      W = wires.geometry.attributes.position.array;
+    let w = 0;
+    for (const k in crowds) {
+      crowds[k].n.fill(0);
+      crowds[k].cast = 0;
+    }
     for (const c of RT.world.chunks.values()) {
-      const dist = away(c, d);
-      RT.forest.thin(c, dist < 420 ? 1 : dist < 760 ? 0.6 : dist < 1300 ? 0.28 : 0.1);
+      const gx = c.group.position.x - ox,
+        gz = c.group.position.z - oz,
+        edge = Math.max(0, gz - CL - pz, pz - gz);
+      if (c.wired && edge < WIRES && w + WP * 3 <= W.length)
+        for (let i = 0, L = c.wire; i < L.length; i += 3) {
+          W[w++] = L[i] + gx;
+          W[w++] = L[i + 1];
+          W[w++] = L[i + 2] + gz;
+        }
       for (const o of c.live) {
-        const s = SP[o.k],
-          g = dist < (s.gone || 1e9);
+        const q = crowds[o.k + o.v],
+          s = q.s,
+          G = s.gone / lens;
+        if (edge > G) continue;
+        for (let i = 0, e = 0; i < o.n; i++, e += 16) {
+          const x = o.M[e + 12] + gx,
+            z = o.M[e + 14] + gz,
+            dx = x - px,
+            dz = z - pz,
+            d = Math.sqrt(dx * dx + dz * dz);
+          if (d > G) continue;
+          let far = 0;
+          while (s.near && far < s.near.length && d * lens > s.near[far]) far++;
+          const into = (m, j) => {
+            const A = m.instanceMatrix.array,
+              g = Math.min(1, (G - d) / (0.22 * G)),
+              a = j * 16;
+            for (let b = 0; b < 12; b++) A[a + b] = o.M[e + b] * (s.tall && (b < 4 || b > 7) ? 1 : g);
+            A[a + 12] = x;
+            A[a + 13] = o.M[e + 13];
+            A[a + 14] = z;
+            A[a + 15] = 1;
+          };
+          if (q.sh && d < 105 && q.cast < 120) into(q.sh, q.cast++);
+          if ((d > 30 && dx * fx + dz * fz < cs * d) || q.n[far] >= s.most) continue;
+          const m = q.lv[far],
+            j = q.n[far]++;
+          into(m, j);
+          m.instanceColor.array.set(o.C.subarray(i * 3, i * 3 + 3), j * 3);
+        }
+      }
+      /* grass thins out with distance: the shader lets the last ones in each list go, and here only as much of the list is drawn */
+      const lawnHere = edge < lawn() && RT.inView(c.x0 + c.ra - 45, c.x0 + c.rb + 45, gz + oz - CL, gz + oz);
+      for (const o of c.near) {
+        const n = Math.min(o.n, Math.ceil(RT.GRASS * 1.2 * Math.pow(Math.min(1, 45 / Math.max(1, edge - 3)), 1.4))),
+          far = o.lo && edge > 55;
+        o.hi.count = n;
+        o.hi.visible = !far && lawnHere;
         if (o.lo) {
-          const n = dist < s.far * RT.detail;
-          o.hi.visible = n;
-          o.lo.visible = !n && g;
-        } else o.hi.visible = g;
+          o.lo.count = n;
+          o.lo.visible = far && lawnHere;
+        }
       }
     }
+    for (const k in crowds) {
+      const q = crowds[k];
+      q.lv.forEach((m, i) => {
+        m.count = q.n[i];
+        m.visible = m.count > 0;
+        if (m.visible) m.instanceMatrix.needsUpdate = m.instanceColor.needsUpdate = true;
+      });
+      if (q.sh) {
+        q.sh.count = q.cast;
+        if (q.cast) q.sh.instanceMatrix.needsUpdate = true;
+      }
+    }
+    wires.visible = w > 0;
+    wires.geometry.setDrawRange(0, w / 3);
+    wires.geometry.attributes.position.needsUpdate = true;
+    for (const o of [herd, wires]) {
+      o.position.set(ox, 0, oz);
+      o.updateMatrix();
+      o.updateMatrixWorld(true);
+    }
   };
-
   Object.assign(RT, { geo, ball, cyl, box, pipe, shade, grid, butte, arch, K });
 })();

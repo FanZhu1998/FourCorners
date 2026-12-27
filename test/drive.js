@@ -37,8 +37,16 @@ const OUT = path.join(__dirname, 'out');
 
   try {
     await mode('title');
-    await until(() => RT.models.freight);
+    await until(() => RT.models.freight && RT.parked.length > 5 && RT.traffic.cars.length === 4);
+    await page.waitForTimeout(3000);
     check('the start screen is up and every model has loaded', true);
+    /* without a graphics card the game would settle for its plainest picture. Here it has to show everything */
+    await get(() => {
+      RT.pace.tick = () => {};
+      RT.pace.every = 1;
+      RT.pace.use(0);
+    });
+    const shaders = await get(() => window.shaders);
 
     for (const [i, state] of ['Colorado', 'Utah', 'Arizona'].entries()) {
       await page.evaluate(i => document.querySelectorAll('.states button')[i].click(), i);
@@ -52,13 +60,28 @@ const OUT = path.join(__dirname, 'out');
       check(`${state}: the car drives itself, ${Math.round(v * 2.237)} mph after 8 seconds`, v > 5);
       await picture('start-' + state.toLowerCase());
       if (i === 0) {
-        check('the wet road mirrors the valley', await get(() => RT.mirror.now && RT.mirror.now.name === 'road'));
-        /* a slow phone gives up one step of light after the other */
-        for (const level of [2, 1, 0, 3]) {
-          await page.evaluate(l => RT.fx.set(l), level);
+        const wet = () =>
+          get(() => {
+            let most = 0;
+            for (let d = 0; d < RT.LOOP; d += 20) most = Math.max(most, RT.wetAt(d));
+            return most;
+          });
+        const mirror = () => get(() => !!RT.mirror.now && RT.mirror.now.name === 'road');
+        check('in daylight the road is dry and mirrors nothing', !(await wet()) && !(await mirror()));
+        await get(() => (RTgame.save.hold = 22));
+        await until(() => RT.light.night > 0.99 && RT.mirror.now && RT.mirror.now.name === 'road');
+        await frames(2);
+        check('after dark the wet road mirrors the lights', (await wet()) > 0.5);
+        await picture('night');
+        await get(() => (RTgame.save.hold = null));
+        await until(() => RT.light.night < 0.01);
+        /* a slow phone gives up one step after the other */
+        const steps = await get(() => RT.pace.steps.length);
+        for (let k = steps - 1; k >= 0; k--) {
+          await page.evaluate(k => RT.pace.use(k), k);
           await frames(2);
         }
-        check('it also runs with less light', await get(() => RT.fx.level === 3 || !RT.fx.hdr));
+        check(`it also runs with fewer dots and less light, in ${steps} steps`, steps > 5);
       }
       await tap('#bMenu');
       await tap('[data-tab=drive]');
@@ -68,6 +91,55 @@ const OUT = path.join(__dirname, 'out');
 
     await tap('#go');
     await mode('drive');
+    await tap('#bSelf');
+
+    /* Does anything appear from one moment to the next? The same view is drawn twice: once with what the game had picked for it a metre earlier, and once with what it picks now */
+    let jump = 0;
+    for (const d of [900, 4300, 9900, 14900, 21500, 26300]) {
+      await page.evaluate(d => {
+        RT.placeCar(d, 1);
+        RT.camState.snap = true;
+      }, d);
+      await until(() => !RT.updatePlants(RT.car.d, 0) && !RT.updateGround(RT.car.d, 0));
+      await frames(3);
+      const share = await get(() => {
+        const cam = RTgame.cam,
+          gl = document.getElementById('view').getContext('webgl2'),
+          w = gl.drawingBufferWidth,
+          h = gl.drawingBufferHeight,
+          ahead = cam.getWorldDirection(new THREE.Vector3()).setY(0).normalize(),
+          from = cam.position.clone(),
+          shadows = RT.stepShade;
+        const look = () => {
+          cam.updateMatrixWorld();
+          RT.fx.render(RT.world.scene, cam);
+          const a = new Uint8Array(w * h * 4);
+          gl.readPixels(0, 0, w, h, gl.RGBA, gl.UNSIGNED_BYTE, a);
+          return a;
+        };
+        let most = 0;
+        for (let m = 0; m < 5; m++) {
+          cam.position.copy(from).addScaledVector(ahead, m - 1);
+          RT.seen(cam);
+          look();
+          RT.stepShade = () => {};
+          cam.position.addScaledVector(ahead, 1);
+          const a = look();
+          RT.seen(cam);
+          const b = look();
+          RT.stepShade = shadows;
+          let n = 0;
+          for (let i = 0; i < a.length; i += 4)
+            if (Math.max(Math.abs(a[i] - b[i]), Math.abs(a[i + 1] - b[i + 1]), Math.abs(a[i + 2] - b[i + 2])) > 12) n++;
+          most = Math.max(most, (n * 4) / a.length);
+        }
+        cam.position.copy(from);
+        return most;
+      });
+      jump = Math.max(jump, share);
+    }
+    check(`nothing pops up while you drive: ${(jump * 100).toFixed(2)} % of the picture at most`, jump < 0.006);
+
     await tap('#bEyes');
     await until(() => RT.car.view === 1 && RT.seatReady());
     await frames(8);
@@ -136,6 +208,7 @@ const OUT = path.join(__dirname, 'out');
     await tap('#gGo');
     await mode('drive');
     check('the car changes to the camper', await get(() => RT.car.type === 'camper'));
+    check('no shader had to be made ready on the way', (await get(() => window.shaders)) === shaders);
 
     await page.waitForTimeout(1500);
     await page.reload();

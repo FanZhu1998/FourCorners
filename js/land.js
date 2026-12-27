@@ -184,7 +184,7 @@
         magFilter: T.LinearFilter,
         wrapS: T.RepeatWrapping,
         wrapT: T.ClampToEdgeWrapping,
-        anisotropy: Math.min(8, R.capabilities.getMaxAnisotropy())
+        anisotropy: Math.min(4, R.capabilities.getMaxAnisotropy())
       });
     const g = new T.BufferGeometry();
     g.setAttribute('position', new T.Float32BufferAttribute([-1, -1, 0, 3, -1, 0, -1, 3, 0], 3));

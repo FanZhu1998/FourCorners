@@ -61,6 +61,7 @@
     bump: 0
   });
   let model = null,
+    shadow = null,
     cabin = { g: new T.Group(), tick() {} },
     scene = null;
   /* the inside of the car comes in a file of its own, and is built when it is first needed. Until then the driver looks out over the bonnet alone */
@@ -92,10 +93,13 @@
     car.roof = roof;
     if (model) {
       scene.remove(model.g);
+      RT.uncast(shadow);
       bin(model.g);
     }
     cabin = EMPTY;
     car.model = model = RT.buildCar(type, paint, roof, cu);
+    const me = model;
+    shadow = RT.casts(me.far, { geo: me.dark, tile: 0, on: () => me.g.visible });
     scene.add(model.g);
     if (!later) RT.fitCabin();
   };
@@ -330,9 +334,6 @@
     cam.t = (cam.t || 0) + dt;
     cabin.g.visible = view === 1;
     model.blob.visible = view !== 1;
-    for (const o of model.inner) o.visible = view !== 1;
-    for (const w of model.wheels) w.visible = view !== 1;
-    model.mesh.inside = view === 1;
     cu.uIn.value = view === 1 ? 1 : 0;
     RT.camFront = false;
     const ph = cam.h + cam.look;
@@ -518,11 +519,34 @@
   const ou = { uTail: { value: 0 }, uBrake: { value: 0 }, uLamp: { value: 0 } };
   const truck = () => {
     const o = RT.buildCar('wagon', 0xa8321f, 0xf0e7d3, ou);
-    o.g.add(RT.makeTrailer(ou));
+    o.tow = RT.makeTrailer(ou);
+    o.g.add(o.tow.g);
     o.long = 8.2;
     return o;
   };
   RT.traffic = { on: true, wait: 9, cars: others };
+  /* one more car for the road, up to four. They are built ahead of time, one by one, so that nothing has to stop for them later */
+  const hire = () => {
+    const i = others.length,
+      k = ['sedan', 'camper', 'wagon', 'sedan'][i];
+    if (!k || !RT.models[k + '-lite'] || !RT.models['trailer-lite']) return null;
+    const p = PAINTS[Math.floor(rnd() * PAINTS.length)],
+      o = i === 2 ? truck() : RT.buildCar(k, p[0], p[1], ou);
+    o.g.visible = false;
+    others.push(o);
+    scene.add(o.g);
+    RT.warm && RT.warm(o.g);
+    const on = () => o.on,
+      t = RT.casts(o.far, { geo: o.dark, tile: 1, on });
+    if (o.tow) {
+      t.userData.long = o.long;
+      RT.casts(o.tow.far, { geo: o.tow.dark, tile: 1, on }).userData.tow = t;
+    }
+    return o;
+  };
+  RT.hireCars = function* () {
+    while (hire()) yield;
+  };
   RT.stepTraffic = (dt, night) => {
     const Tn = RT.traffic,
       c = car;
@@ -530,24 +554,7 @@
     ou.uTail.value = ou.uLamp.value;
     Tn.wait -= dt * clamp(c.v / 15, 0.2, 1.3);
     if (Tn.on && Tn.wait < 0 && !c.parked) {
-      let o = others.find(q => !q.on);
-      if (!o && others.length < 4) {
-        const i = others.length,
-          k = ['sedan', 'camper', 'wagon', 'sedan'][i];
-        if (!RT.models[k] || !RT.models.trailer) {
-          Tn.wait = 3;
-          return;
-        }
-        o =
-          i === 2
-            ? truck()
-            : (() => {
-                const p = PAINTS[Math.floor(rnd() * PAINTS.length)];
-                return RT.buildCar(k, p[0], p[1], ou);
-              })();
-        others.push(o);
-        scene.add(o.g);
-      }
+      const o = others.find(q => !q.on) || hire();
       if (o) {
         o.on = true;
         o.d = c.d + 1500;

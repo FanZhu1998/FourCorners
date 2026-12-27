@@ -135,10 +135,10 @@
         b.add(g, RT.mixc(lin(0x8d7350), lin(0xc2a878), q()), { puff: [0, 0, 0, 0.8] });
       }
       weeds = new T.InstancedMesh(b.done(), RT.lit('weed', { side: T.DoubleSide }), WN);
-      weeds.castShadow = true;
       weeds.frustumCulled = false;
       weeds.visible = false;
       sc.add(weeds);
+      RT.casts(weeds, { tile: 2 });
       for (let i = 0; i < WN; i++) wd.push({ d: -1e9, u: 0, v: 0, a: 0, s: 1 });
     }
     /* headlight beams: seen from the side as faint cones of lit air */

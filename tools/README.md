@@ -14,10 +14,11 @@ sh tools/remake.sh clouds trains   # or only some of the steps
 | `ground` | Grass, gravel, sand and rock from a few steps away, and the old two-lane road with its cracks and patches, and where rain stays on it | `ground/` | `tex/ground*`, `tex/road*` |
 | `stuff` | Twelve materials for cars, trains and buildings: leather, cloth, walnut, carpet, paint, steel, rubber, boards, sheet metal, plaster, stone wall and enamel | `stuff/` | `tex/stuff*` |
 | `clouds` | Clouds are grown as solid shapes and lit from six sides. Then high ice clouds, the Milky Way and the moon | `clouds/` | `tex/clouds*`, `cirrus`, `galaxy`, `moon` |
-| `trees` | Trees grown leaf by leaf, painted into one sheet, and the real trunks and limbs of those near the road | `blender/forest.py`, `trees.py`, `rebough.py`, `near.py` | `tex/trees*`, `models/trees.json` |
+| `trees` | Trees grown leaf by leaf, painted into one sheet, and the real trunks and limbs of those near the road. Then the pictures of pines, junipers and brush are drawn again from those models, so that nobody sees one turn into the other | `blender/forest.py`, `trees.py`, `rebough.py`, `near.py`, `flat.py` | `tex/trees*`, `models/trees.json` |
 | `woods` | Whole hillsides of conifers, aspens and junipers | `blender/wood.py` | `tex/woods*` |
 | `turf` | Meadow, desert scrub and fallen aspen leaves seen from straight above | `blender/turf.py` | `tex/turf*` |
 | `cars` | The trail wagon, the camper, the sedan and a camping trailer | `blender/wagon.py`, `camper.py`, `sedan.py`, `trailer.py` | `models/*.json` |
+| `lite` | The same cars again with a third of the detail, for when they are a few steps away, and in one plain piece for the distance | `lite/lite.mjs` | `models/*-lite.json` |
 | `inside` | What the driver sees in each car | `blender/inside.py`, `in_*.py` | `models/*-in.json` |
 | `trains` | The painted sides of every carriage and freight car, then the three trains | `trains/`, `blender/trains.py` | `tex/trains*`, `models/steam`, `liner`, `freight` |
 | `stills` | Pictures taken from the running game: the start screen in each state, and the one that shows when the link is shared | `stills/` | `img/*` |

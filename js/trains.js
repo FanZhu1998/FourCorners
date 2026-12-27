@@ -627,8 +627,9 @@
         if (!on) continue;
         q.o = new T.Group();
         const m = new T.Mesh(q.geo, RT.mats.built);
-        m.castShadow = m.receiveShadow = true;
+        m.receiveShadow = true;
         q.o.add(m);
+        RT.casts(m);
         q.o.matrixAutoUpdate = false;
         m.matrixAutoUpdate = false;
         if (q.how === 'sig') {
@@ -878,12 +879,13 @@
       };
     m.instanceMatrix.setUsage(T.DynamicDrawUsage);
     m.frustumCulled = false;
-    m.castShadow = !far && !/truck|rod/.test(n);
     m.receiveShadow = !far;
     m.matrixAutoUpdate = false;
     m.count = 0;
     m.visible = false;
     root.add(m);
+    if (!far && !/truck|rod/.test(n))
+      RT.casts(m, { tile: 2, on: () => m.visible && trains.list.some(t => t.near < 170) });
     return (fleet[key] = {
       m,
       iR: at('iR', 4),
@@ -916,6 +918,8 @@
         bucket(n);
         if (!/driver|rod|crosshead/.test(n)) bucket(n, true);
       }
+      if (!puffMesh) makePuffs();
+      beam(0);
       if (RT.warm) RT.warm(root);
       was = RT.car.d;
       fresh = false;

@@ -3,8 +3,8 @@
    Then sun and lamps light up the air itself, very bright things glow and streak like in a film lens, and the whole picture is graded and printed onto the screen like film. */
 (() => {
   const { T, U, clamp, ss, lerp, ATMOS } = RT;
-  /* level: 3 everything, 2 the same with fewer steps, 1 glow and colour, 0 only colour */
-  const FX = (RT.fx = { level: 3, top: 3, hdr: false, eye: 1 });
+  /* level: 3 everything, 2 the same with fewer steps, 1 glow and colour, 0 only colour. k: the world is drawn at this share of the screen's own dots, across and down, and sharpened on the way to the screen (pace.js) */
+  const FX = (RT.fx = { level: 3, top: 3, hdr: false, eye: 1, k: 1 });
 
   const flatV = 'varying vec2 vU; void main(){ vU=position.xy*.5+.5; gl_Position=vec4(position.xy,0.,1.); }';
   /* vRay is the line of sight through each dot, one metre deep */
@@ -35,6 +35,8 @@
     streak = [],
     film,
     mats,
+    airs,
+    lasts,
     scene,
     cam,
     tri,
@@ -57,10 +59,10 @@
   /* metres straight ahead, from what the depth picture holds. Without the word highp some phones would round it off */
   const DEPTH =
     'uniform highp sampler2D tD; uniform vec2 uNF; float rtFar(float z){ return uNF.x*uNF.y/(uNF.y-z*(uNF.y-uNF.x)); }\n';
-  const AIR = `${ATMOS} varying vec3 vRay; ${DEPTH} uniform highp sampler2D tS; uniform mat4 uS; uniform vec4 uAir,uMist; uniform vec3 uLit; uniform float uShOn,uShafts; uniform vec4 uLP[${LAMPS}],uLD[${LAMPS}]; uniform float uLampOn;
-  float rtUnpack(vec4 v){ return dot(v,(255./256.)/vec4(256.*256.*256.,256.*256.,256.,1.)); }
+  const AIR =
+    () => `${ATMOS} varying vec3 vRay; ${DEPTH} ${RT.shadows.glsl()} uniform vec4 uAir,uMist; uniform vec3 uLit; uniform float uShafts; uniform vec4 uLP[${LAMPS}],uLD[${LAMPS}]; uniform float uLampOn;
   /* 1 where the sun gets to, 0 behind a tree, a cliff or the car */
-  float rtSunAt(vec3 p){ vec3 s=(uS*vec4(p,1.)).xyz; vec2 e=smoothstep(vec2(0.),vec2(.1),min(s.xy,1.-s.xy)); float k=e.x*e.y*uShOn; if(k<=0.) return 1.; return mix(1.,step(s.z-.0012,rtUnpack(texture2D(tS,s.xy))),k); }
+  float rtSunAt(vec3 p){ if(uShK.w<.5) return 1.; vec3 s=(uShM*vec4(p,1.)).xyz; vec2 e=smoothstep(vec2(0.),vec2(.1),min(s.xy,1.-s.xy)); float k=e.x*e.y; if(k<=0.) return 1.; return mix(1.,rtHid(uShA,vec3(s.xy,s.z-.0012)),k); }
   /* Neighbours look at different depths, so the noise has to be read at a fixed sharpness (textureLod), or squares of dots would show.
      how thick the air is: clear haze everywhere, and mist that lies low and drifts in torn sheets */
   float rtThick(vec3 p){ float h=p.y-uMist.x; float n=textureLod(uNoise,p.xz*.0105+uTime*vec2(.0035,.0012),1.).g*.62+textureLod(uNoise,p.xz*.034+vec2(p.y*.012-uTime*.004,uTime*.003),1.5).r*.38; return uAir.x*exp(-max(h,0.)*.012)+uAir.y*exp(h>0.?-h*uAir.z:h*.09)*rtSs(.34,.66,n+uMist.y)*(.2+1.5*n); }
@@ -183,14 +185,11 @@
     if (!FX.hdr) FX.top = 1;
     mats = {
       air: pass(
-        AIR,
+        AIR(),
         Object.assign({}, U, seen, {
-          tS: { value: null },
-          uS: { value: new T.Matrix4() },
           uAir: V4(0.0004, 0, 0.1, 110),
           uMist: V4(),
           uLit: V3(0, 1, 0),
-          uShOn: F1(1),
           uShafts: F1(0),
           uLP: { value: FX.lamps.map(l => l.p) },
           uLD: { value: FX.lamps.map(l => l.d) },
@@ -241,9 +240,13 @@
         { uWhite: V3(1, 1, 1), uLow: V3(), uHigh: V3(1, 1, 1), uSat: V3(1, 1, 1), uDeep: V3(), uTone: V4(1, 1, 0.4, 5) }
       ),
       last: pass(
-        `${DEPTH} ${cube} uniform mediump sampler2D tB,tC,tV,tK,tF; uniform sampler2D uNoise; uniform vec4 uAirPx; uniform float uBloom,uStreak,uTime,uFade,uAsp,uGrain; uniform vec3 uRay,uSunC,uLampC,uMistC;
+        `${DEPTH} ${cube} uniform mediump sampler2D tB,tC,tV,tK,tF; uniform sampler2D uNoise; uniform vec4 uAirPx; uniform float uBloom,uStreak,uTime,uFade,uAsp,uGrain,uCrisp; uniform vec3 uRay,uSunC,uLampC,uMistC;
+      /* A picture blown up to more dots goes soft. So each dot is moved away from its four neighbours, more where they are all alike and less where that would leave a halo */
+      vec3 rtDot(vec2 p){ vec3 c=min(max(texture2D(tA,p).rgb,0.),9.); return c/(c+1.); }
+      vec3 rtCrisp(){ vec3 e=rtDot(vU); if(uCrisp>0.){ vec3 a=rtDot(vU-vec2(0.,uPx.y)),b=rtDot(vU-vec2(uPx.x,0.)),d=rtDot(vU+vec2(uPx.x,0.)),f=rtDot(vU+vec2(0.,uPx.y)),lo=min(e,min(min(a,b),min(d,f))),hi=max(e,max(max(a,b),max(d,f)));
+        vec3 k=sqrt(clamp(min(lo,1.-hi)/max(hi,.001),0.,1.))*uCrisp; e=clamp((e-(a+b+d+f)*k)/(1.-4.*k),0.,.9); } return e/(1.-e); }
       vec3 rtFilm(vec3 c){ vec3 s=rtCube(c)*${N - 1}.; float b=min(floor(s.b),${N - 2}.); vec2 q=vec2(s.r+.5+b*${N}.,s.g+.5)/vec2(${N * N}.,${N}.); return mix(texture2D(tF,q).rgb,texture2D(tF,q+vec2(1./${N}.,0.)).rgb,s.b-b); }
-      void main(){ vec3 c=min(max(texture2D(tA,vU).rgb,0.),9.),l=c*c;
+      void main(){ vec3 c=rtCrisp(),l=c*c;
       #ifdef LIGHTAIR
         /* the air was worked out small. Blend the four nearest dots, trusting those that are as far away as this one */
         float z=texture2D(tD,vU).r; z=z>.99999?60000.:rtFar(z); vec2 q=vU*uAirPx.xy-.5,f=fract(q),o=(floor(q)+.5)*uAirPx.zw;
@@ -252,7 +255,7 @@
         vec3 v=v0.rgb*w.x+v1.rgb*w.y+v2.rgb*w.z+v3.rgb*w.w; l=max(l*(1.-v.g)+uMistC*v.g+uSunC*v.r+uLampC*v.b,0.);
       #endif
       #ifdef RAYS
-        l+=uRay*texture2D(tC,vU).r;
+        if(uRay.r>0.) l+=uRay*texture2D(tC,vU).r;
       #endif
       #ifdef GLOW
         l+=texture2D(tB,vU).rgb*uBloom+texture2D(tK,vU).rgb*uStreak;
@@ -279,6 +282,7 @@
           uAsp: F1(1),
           uFade: F1(1),
           uGrain: F1(0.012),
+          uCrisp: F1(0),
           uRay: V3(),
           uSunC: V3(),
           uLampC: V3(1, 0.86, 0.62),
@@ -286,16 +290,35 @@
         }
       )
     };
+    /* the two that differ from level to level exist once for each, so that changing over takes no time */
+    const as = (m, defines) => {
+      const q = m.clone();
+      q.uniforms = m.uniforms;
+      q.defines = defines;
+      return q;
+    };
+    lasts = [{}, { GLOW: 1 }, { GLOW: 1, LIGHTAIR: 1, RAYS: 1 }].map(d => as(mats.last, d));
+    airs = [
+      { STEPS: 9, FARS: 4 },
+      { STEPS: 16, FARS: 7 }
+    ].map(d => as(mats.air, d));
     FX.set(FX.level);
   };
   FX.set = l => {
     l = FX.level = Math.min(l, FX.top);
     if (!mats) return;
-    mats.last.defines = Object.assign({}, l > 0 ? { GLOW: 1 } : {}, l > 1 ? { LIGHTAIR: 1, RAYS: 1 } : {});
-    mats.last.needsUpdate = true;
-    mats.air.defines = { STEPS: l > 2 ? 16 : 9, FARS: l > 2 ? 7 : 4 };
-    mats.air.needsUpdate = true;
+    mats.last = lasts[Math.min(l, 2)];
+    mats.air = airs[l > 2 ? 1 : 0];
     drop();
+  };
+  /* all: every step once, also those that only some places need, so that none of them has to be made ready while you drive. Returns the picture that the world is drawn into */
+  FX.ready = all => {
+    fit();
+    if (!all) return main;
+    for (const m of Object.values(mats)) if (m !== mats.air && m !== mats.last) run(m, main, film);
+    if (FX.level > 1) for (const m of airs) run(m, null, air[0]);
+    for (const m of lasts.slice(0, Math.min(FX.top, 2) + 1)) run(m, main, null);
+    return main;
   };
 
   /* ---------- pictures to draw into ---------- */
@@ -333,11 +356,14 @@
     eye = new T.Vector3();
   const fit = () => {
     R.getDrawingBufferSize(V);
-    if (main && V.x === w && V.y === h) return;
+    const a = Math.max(1, Math.round(V.x * FX.k)),
+      b = Math.max(1, Math.round(V.y * FX.k));
+    if (main && a === w && b === h) return;
     drop();
-    w = V.x;
-    h = V.y;
+    w = a;
+    h = b;
     const l = FX.level;
+    lasts[0].uniforms.uCrisp.value = FX.k > 0.97 ? 0 : lerp(0.17, 0.1, clamp((FX.k - 0.7) / 0.27));
     main = target(w, h, { depthBuffer: true, samples: smooth(w * h > 2.6e6 ? 2 : 4) });
     if (l > 1) {
       main.depthTexture = new T.DepthTexture(w, h, T.UnsignedIntType);
@@ -366,7 +392,21 @@
     }
     tri.material = m;
     R.setRenderTarget(to || null);
+    /* every dot is new, so the phone need not fetch the old ones */
+    if (to && !R.autoClear) R.getContext().invalidateFramebuffer(36160, [36064]);
     R.render(scene, cam);
+  };
+
+  /* The world is drawn with several looks at each dot, and those have been averaged by now. Phones paint a picture tile by tile, and unless told that nobody needs the single looks any more, they write all of them out to memory: more than 50 megabytes a frame */
+  const settle = () => {
+    if (!main.samples) return;
+    const gl = R.getContext(),
+      p = R.properties.get(main);
+    p.__ignoreDepthValues = !main.depthTexture;
+    if (!p.__webglMultisampledFramebuffer) return;
+    R.state.bindFramebuffer(gl.READ_FRAMEBUFFER, p.__webglMultisampledFramebuffer);
+    gl.invalidateFramebuffer(gl.READ_FRAMEBUFFER, [gl.COLOR_ATTACHMENT0, gl.DEPTH_ATTACHMENT]);
+    R.state.bindFramebuffer(gl.READ_FRAMEBUFFER, null);
   };
 
   /* ---------- what the air and the look are like here and now ---------- */
@@ -431,10 +471,6 @@
     );
     u.uMist.value.set(U.uFog.value.z - 0.5, 0.06 * dawn + 0.08 * wet + 0.1 * n, 0, 0);
     u.uLit.value.copy(L.dir);
-    const s = sun.shadow;
-    u.uShOn.value = s.map && sun.castShadow ? 1 : 0;
-    u.tS.value = s.map ? s.map.texture : null;
-    u.uS.value.copy(s.matrix);
     u.uShafts.value = (1 - n) * U.uCloudSh.value * 1.5 * ss(0.02, 0.2, L.dir.y);
     let on = 0;
     for (const l of FX.lamps) on = Math.max(on, l.p.w);
@@ -455,12 +491,17 @@
     seen.tD.value = main.depthTexture;
   };
 
+  let last = 0;
   FX.render = (world, view) => {
     fit();
+    const now = U.uTime.value;
+    RT.stepShade(Math.min(0.1, Math.max(0, now - last)));
+    last = now;
     const auto = R.autoClear;
     view.layers.enable(1); /* small things that mirrors leave out (mirror.js) */
     R.setRenderTarget(main);
     R.render(world, view);
+    settle();
     R.autoClear = false;
     const L = RT.light,
       night = U.uNight.value,

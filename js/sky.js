@@ -362,28 +362,6 @@
     scene.add(sky.sun, sky.sun.target, sky.hemi);
   };
 
-  RT.setShadows = (size, half = 62) => {
-    const l = sky.sun;
-    l.castShadow = size > 0;
-    if (!size) return;
-    const c = l.shadow.camera;
-    c.left = c.bottom = -half;
-    c.right = c.top = half;
-    c.near = 1;
-    c.far = 520;
-    c.updateProjectionMatrix();
-    l.shadow.mapSize.set(size, size);
-    l.shadow.bias = -0.0009;
-    l.shadow.normalBias = 0.05;
-    l.shadow.radius = 1.6;
-    sky.half = half;
-    sky.size = size;
-    if (l.shadow.map) {
-      l.shadow.map.dispose();
-      l.shadow.map = null;
-    }
-  };
-
   /* the sky changes with the land: which clouds stand in it, and how much ice, how many rows of puffs and how much veil lie high above */
   const HIGH = [
     [0.85, 0.0, 0.4],
@@ -438,10 +416,8 @@
   );
   const tmp = [0, 0, 0],
     a = new T.Vector3(),
-    up = new T.Vector3(0, 1, 0),
-    rt = new T.Vector3(),
-    u2 = new T.Vector3();
-  /* hour of day, plus the point the shadows should be sharp around */
+    up = new T.Vector3(0, 1, 0);
+  /* hour of day, plus the point the shadows should be around */
   /* the sun comes up behind on the right, passes behind, and goes down ahead on the left. Gives its height in degrees, and the way to it in o */
   const sunAt = (h, o) => {
     const f = (h - 6.2) / 13,
@@ -546,19 +522,12 @@
       );
     }
     if (focus) {
-      // hold the shadow map to its own pixel grid so edges do not crawl
       const s = sky.sun;
-      if (sky.size) {
-        rt.crossVectors(up, a).normalize();
-        u2.crossVectors(a, rt);
-        const g = (2 * sky.half) / sky.size,
-          x = Math.round(focus.dot(rt) / g) * g,
-          y = Math.round(focus.dot(u2) / g) * g,
-          z = focus.dot(a);
-        s.target.position.set(0, 0, 0).addScaledVector(rt, x).addScaledVector(u2, y).addScaledVector(a, z);
-      } else s.target.position.copy(focus);
-      s.position.copy(s.target.position).addScaledVector(a, 260);
+      RT.shadows.focus.copy(focus);
+      s.target.position.copy(focus);
+      s.position.copy(focus).addScaledVector(a, 260);
       s.target.updateMatrixWorld();
+      s.updateMatrixWorld();
     }
     sky.cu.uCloudDir.value.copy(now.sun).lerp(sky.cu.uMoon.value, now.night).normalize();
     /* everything else that follows the light: glitter on water, wet road, what shiny things see around them */

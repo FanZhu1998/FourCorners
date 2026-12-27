@@ -51,7 +51,7 @@
     group = new T.Group();
   let scene = null;
   const m = d => mod(d, LOOP);
-  /* add(trip metres, metres right, how far off it shows, builder, options) */
+  /* add(trip metres, metres right, how far off it shows, builder, options). Over the last fifth of that distance it rises out of the ground, too slowly and too far off to notice */
   const add = (d, u, range, make, o = {}) => F.push({ d, u, range, make, o, k: null, obj: null });
   const place = (f, D) => {
     const o = f.obj,
@@ -73,12 +73,14 @@
       q.updateMatrix();
       q.matrixAutoUpdate = !!f.o.live;
       if (q.isMesh && f.o.cast !== false && !q.userData.flat) {
-        q.castShadow = true;
         q.receiveShadow = true;
+        RT.casts(q);
       }
     });
     f.obj.visible = false;
     group.add(f.obj);
+    f.tall = new T.Box3().setFromObject(f.obj).getSize(new T.Vector3()).y + 1;
+    f.up = 1;
   };
   /* everything is modelled while loading, so nothing has to be made on the road */
   RT.prepareFeatures = ms => {
@@ -97,15 +99,30 @@
         on = a < f.range && a > -(f.o.back ?? Math.min(f.range, 420));
       if (on && !f.obj) prep(f);
       if (f.obj) {
-        f.obj.visible = on && a < (f.o.seen || 1e9);
+        const R = Math.min(f.range, f.o.seen || 1e9);
+        f.obj.visible = on && a < R;
         if (on && f.k !== D) {
           f.k = D;
           place(f, D);
+          f.up = 1;
+        }
+        if (f.obj.visible && f.tall > 1.5) {
+          const up = ss(R, 0.8 * R, a);
+          if (up !== f.up) {
+            f.obj.position.y += (up - f.up) * f.tall;
+            f.up = up;
+            f.obj.updateMatrix();
+            f.obj.updateMatrixWorld(true);
+          }
         }
         f.on = on;
         f.D = D;
       }
     }
+  };
+  /* before every picture (seen.js) */
+  RT.seenPlaces = () => {
+    for (const f of F) if (f.on && f.obj.visible && f.o.look) f.o.look(f.obj);
   };
   RT.tickFeatures = (t, dt, car) => {
     for (const f of F) if (f.on && f.o.tick) f.o.tick(f.obj, t, dt, f.D, car);
@@ -422,124 +439,188 @@
         o.position.set(roadX(D), 0, -D);
         o.updateMatrix();
         o.updateMatrixWorld(true);
-        B.parts.forEach((p, k) =>
-          RT.addJob(
-            (function* () {
-              const W = p.NA + 1,
-                n = W * (p.NB + 1),
-                P = new Float32Array(n * 3),
-                L = new Float32Array(n * 2),
-                x0 = roadX(D),
-                y0 = RT.baseY(D),
-                [a0, a1, u0, u1] = p.box,
-                skip = new Uint8Array(n);
-              for (let i = 0; i < W; i++) {
-                const a = p.along(i),
-                  d = D + a,
-                  rim = RT.rimOf(d),
-                  rx = roadX(d),
-                  sec = 1 / Math.cos(roadT(d)),
-                  sx = RT.smoothX(d) - rx;
-                for (let j = 0, v = i; j <= p.NB; j++, v += W) {
-                  const u = p.across(rim, j);
-                  P[v * 3] = rx + RT.lat(u, sec, sx) - x0;
-                  P[v * 3 + 1] =
-                    p.H[v] + y0 - (j < 2 ? 0.35 : 0) - (k && (j > p.NB - 2 || i < 2 || i > p.NA - 2) ? 0.5 : 0);
-                  P[v * 3 + 2] = -a;
-                  L[v * 2] = (a - a0) / (a1 - a0);
-                  L[v * 2 + 1] = (u - u0) / (u1 - u0);
-                  if (!k && B.fine(a, u, rim, 2)) skip[v] = 1;
-                }
-                if (i % 8 === 7) yield;
-              }
-              const at = new T.BufferAttribute(P, 3),
-                al = new T.BufferAttribute(L, 2),
-                ak = new T.BufferAttribute(new Uint8Array(n * 3), 3),
-                all = [];
-              const parts = k
-                ? [
-                    [0, 0.5],
-                    [0.5, 1]
-                  ]
-                : [
-                    [0, 0.34],
-                    [0.34, 0.66],
-                    [0.66, 1]
-                  ]; /* cut in strips, so that only what is in view is drawn */
-              for (const [f0, f1] of parts) {
-                const i0 = Math.round(f0 * p.NA),
-                  i1 = Math.round(f1 * p.NA),
-                  ix = [];
-                for (let j = 0; j < p.NB; j++) {
-                  for (let i = i0; i < i1; i++) {
-                    const a = j * W + i,
-                      b = a + 1,
-                      c = a + W,
-                      e = c + 1;
-                    if (skip[a] && skip[b] && skip[c] && skip[e]) continue;
-                    ix.push(a, c, b, b, c, e);
-                  }
-                  if (j % 12 === 11) yield;
-                }
-                const g = new T.BufferGeometry();
-                g.setAttribute('position', at);
-                g.setAttribute('aL', al);
-                g.setAttribute('aK', ak);
-                g.setIndex(new T.BufferAttribute(new Uint32Array(ix), 1));
-                all.push([g, i0, i1]);
-              }
-              /* soft shading, worked out once for the whole sheet */
-              const N = new Float32Array(n * 3);
-              for (let j = 0; j <= p.NB; j++) {
-                for (let i = 0; i < W; i++) {
-                  const v = j * W + i,
-                    l = v - (i ? 1 : 0),
-                    r = v + (i < W - 1 ? 1 : 0),
-                    u = v - (j ? W : 0),
-                    w = v + (j < p.NB ? W : 0),
-                    ax = P[r * 3] - P[l * 3],
-                    ay = P[r * 3 + 1] - P[l * 3 + 1],
-                    az = P[r * 3 + 2] - P[l * 3 + 2],
-                    bx = P[w * 3] - P[u * 3],
-                    by = P[w * 3 + 1] - P[u * 3 + 1],
-                    bz = P[w * 3 + 2] - P[u * 3 + 2];
-                  let x = by * az - bz * ay,
-                    y = bz * ax - bx * az,
-                    z = bx * ay - by * ax;
-                  if (y < 0) {
-                    x = -x;
-                    y = -y;
-                    z = -z;
-                  }
-                  const q = Math.hypot(x, y, z) || 1;
-                  N[v * 3] = x / q;
-                  N[v * 3 + 1] = y / q;
-                  N[v * 3 + 2] = z / q;
-                }
-                if (j % 10 === 9) yield;
-              }
-              const an = new T.BufferAttribute(N, 3);
-              for (const [g, i0, i1] of all) {
-                g.setAttribute('normal', an);
-                const b = new T.Box3(),
-                  t = new T.Vector3();
-                for (let j = 0; j <= p.NB; j += 4)
-                  for (let i = i0; i <= i1; i += 4) b.expandByPoint(t.fromArray(P, (j * W + i) * 3));
-                g.boundingSphere = b.getBoundingSphere(new T.Sphere());
-                g.boundingSphere.radius += 14;
-                const m = new T.Mesh(g, RT.bowlMat[k]);
-                m.receiveShadow = m.castShadow = false;
-                /* it carries its own shade; shadows of the pines on the rim would only streak it */ m.matrixAutoUpdate = false;
-                o.add(m);
-                m.updateMatrixWorld(true);
-                yield;
-              }
-            })()
-          )
-        );
+        o.userData.tiles = [];
+        B.parts.forEach((p, k) => RT.addJob(tiles(o, D, p, k)));
+      },
+      look: o => {
+        const { tiles, rim } = o.userData;
+        for (const q of tiles) {
+          q.m.visible = RT.inView(q.x0, q.x1, q.z0, q.z1) && !(rim && behindRim(q, rim));
+          if (!q.m.visible) continue;
+          const l = RT.version(RT.BOWL_AT[q.k], RT.fromView(q.x0, q.x1, q.z0, q.z1));
+          if (l !== q.l) q.m.geometry.setIndex(q.ix[(q.l = l)]);
+        }
       }
     }
   );
+  for (const shore of [false, true]) RT.sample(water(0, 0, [0, 0], null, shore));
+  /* the bowl is cut into eight by five tiles, so that each can be drawn as finely as its distance asks for */
+  const TA = 8,
+    TB = 5,
+    tileIx = [];
+  const tiles = function* (o, D, p, k) {
+    const B = RT.BOWL,
+      W = p.NA + 1,
+      n = W * (p.NB + 1),
+      P = new Float32Array(n * 3),
+      L = new Float32Array(n * 2),
+      x0 = roadX(D),
+      y0 = RT.baseY(D),
+      [a0, a1, u0, u1] = p.box,
+      skip = new Uint8Array(n); /* where the finer sheet lies on top */
+    for (let i = 0; i < W; i++) {
+      const a = p.along(i),
+        d = D + a,
+        rim = RT.rimOf(d),
+        rx = roadX(d),
+        sec = 1 / Math.cos(roadT(d)),
+        sx = RT.smoothX(d) - rx;
+      for (let j = 0, v = i; j <= p.NB; j++, v += W) {
+        const u = p.across(rim, j);
+        P[v * 3] = rx + RT.lat(u, sec, sx) - x0;
+        P[v * 3 + 1] = p.H[v] + y0 - (j < 2 ? 0.35 : 0) - (k && (j > p.NB - 2 || i < 2 || i > p.NA - 2) ? 0.5 : 0);
+        P[v * 3 + 2] = -a;
+        L[v * 2] = (a - a0) / (a1 - a0);
+        L[v * 2 + 1] = (u - u0) / (u1 - u0);
+        if (!k && B.fine(a, u, rim, 2)) skip[v] = 1;
+      }
+      if (i % 8 === 7) yield;
+    }
+    /* soft shading, worked out once for the whole sheet */
+    const N = new Float32Array(n * 3);
+    for (let j = 0; j <= p.NB; j++) {
+      for (let i = 0; i < W; i++) {
+        const v = j * W + i,
+          l = v - (i ? 1 : 0),
+          r = v + (i < W - 1 ? 1 : 0),
+          u = v - (j ? W : 0),
+          w = v + (j < p.NB ? W : 0),
+          ax = P[r * 3] - P[l * 3],
+          ay = P[r * 3 + 1] - P[l * 3 + 1],
+          az = P[r * 3 + 2] - P[l * 3 + 2],
+          bx = P[w * 3] - P[u * 3],
+          by = P[w * 3 + 1] - P[u * 3 + 1],
+          bz = P[w * 3 + 2] - P[u * 3 + 2];
+        let x = by * az - bz * ay,
+          y = bz * ax - bx * az,
+          z = bx * ay - by * ax;
+        if (y < 0) {
+          x = -x;
+          y = -y;
+          z = -z;
+        }
+        const q = Math.hypot(x, y, z) || 1;
+        N[v * 3] = x / q;
+        N[v * 3 + 1] = y / q;
+        N[v * 3 + 2] = z / q;
+      }
+      if (j % 10 === 9) yield;
+    }
+    /* the edge of the bowl as a line on the map, with its height: it hides what lies below it */
+    if (!k)
+      o.userData.rim = Array.from({ length: W }, (_, i) => [
+        P[i * 3] + x0,
+        Math.min(P[i * 3 + 1], P[(W + i) * 3 + 1], P[(2 * W + i) * 3 + 1]),
+        P[i * 3 + 2] - D
+      ]);
+    const cols = p.NA / TA,
+      rows = p.NB / TB,
+      w = cols + 1,
+      V = RT.BOWL_AT[k],
+      id = (r, c) => r * w + c;
+    tileIx[k] =
+      tileIx[k] || V.skip.map(q => new T.BufferAttribute(new Uint16Array(RT.plain(rows, cols, q, false, id)), 1));
+    for (let tj = 0; tj < TB; tj++)
+      for (let ti = 0; ti < TA; ti++) {
+        const m = w * (rows + 1),
+          at = { position: [P, 3], normal: [N, 3], aL: [L, 2] },
+          g = new T.BufferGeometry(),
+          q = { k, l: 0, ix: tileIx[k], x0: 1e9, x1: -1e9, top: -1e9 },
+          out = new Uint8Array(m),
+          M = new Float32Array(m * 2);
+        for (const e in at) {
+          const [S, z] = at[e],
+            A = new Float32Array(m * z);
+          for (let r = 0; r <= rows; r++) {
+            const v = ((tj * rows + r) * W + ti * cols) * z;
+            A.set(S.subarray(v, v + w * z), r * w * z);
+          }
+          g.setAttribute(e, new T.BufferAttribute(A, z));
+        }
+        let hid = 0;
+        for (let r = 0; r <= rows; r++)
+          for (let c = 0; c <= cols; c++) hid += out[id(r, c)] = skip[(tj * rows + r) * W + ti * cols + c];
+        if (hid === m) continue;
+        if (hid)
+          q.ix = V.skip.map(s => {
+            const a = RT.plain(rows, cols, s, false, id),
+              b = [];
+            for (let i = 0; i < a.length; i += 3)
+              if (!(out[a[i]] && out[a[i + 1]] && out[a[i + 2]])) b.push(a[i], a[i + 1], a[i + 2]);
+            return new T.BufferAttribute(new Uint16Array(b), 1);
+          });
+        const A = g.attributes.position.array;
+        for (let v = 0; v < A.length; v += 3) {
+          q.x0 = Math.min(q.x0, A[v] + x0);
+          q.x1 = Math.max(q.x1, A[v] + x0);
+          q.top = Math.max(q.top, A[v + 1]);
+        }
+        q.z1 = A[2] - D;
+        q.z0 = A[A.length - 1] - D;
+        /* its corners and its middle, to look for over the rim */
+        q.at = [0, cols, rows * w, rows * w + cols, (rows >> 1) * w + (cols >> 1)].map(v => [
+          A[v * 3] + x0,
+          A[v * 3 + 2] - D
+        ]);
+        yield* RT.slide(
+          rows,
+          cols,
+          V,
+          (r, c) => A[id(r, c) * 3 + 1],
+          (r, c) => c,
+          (r, c, l, y) => (M[id(r, c) * 2 + l] = y)
+        );
+        g.setAttribute('aM', new T.BufferAttribute(M, 2));
+        g.setAttribute('aK', new T.BufferAttribute(new Uint8Array(m * 3), 3));
+        g.setIndex(q.ix[0]);
+        q.m = new T.Mesh(g, RT.bowlMat[k]);
+        /* it carries its own shade; shadows of the pines on the rim would only streak it */
+        q.m.receiveShadow = q.m.matrixAutoUpdate = q.m.frustumCulled = q.m.visible = false;
+        o.add(q.m);
+        q.m.updateMatrixWorld(true);
+        o.userData.tiles.push(q);
+        yield;
+      }
+  };
+  /* from the road the ground in front of the rim hides most of the bowl. True if no corner of the tile can be seen past it */
+  const behindRim = (q, rim) => {
+    const { x, y, z } = RT.wedge,
+      last = rim.length - 1,
+      edge = z => {
+        /* the line runs towards smaller z */
+        let i = 0,
+          j = last;
+        while (j - i > 1) {
+          const m = (i + j) >> 1;
+          if (rim[m][2] > z) i = m;
+          else j = m;
+        }
+        const t = clamp((rim[i][2] - z) / (rim[i][2] - rim[j][2] || 1));
+        return [lerp(rim[i][0], rim[j][0], t), lerp(rim[i][1], rim[j][1], t)];
+      };
+    if (x > edge(z)[0] - 1.5) return false;
+    for (const [tx, tz] of q.at) {
+      let a = 0,
+        b = 1;
+      for (let i = 0; i < 9; i++) {
+        const t = (a + b) / 2;
+        if (lerp(x, tx, t) < edge(lerp(z, tz, t))[0]) a = t;
+        else b = t;
+      }
+      if (lerp(y, q.top + 1, b) > edge(lerp(z, tz, b))[1] - 0.4) return false;
+    }
+    return true;
+  };
   /* two short tunnels through red fins, as on Byway 12 */
   const fin = (iw, ih, ow, oh, T2, s) => {
     const A = 44,
@@ -1821,9 +1902,8 @@
       ['bryce', 'camper', 0xb8402c, 0xf5eeda],
       ['mittens', 'wagon', 0xd59a35, 0xf5eeda]
     ];
-  RT.parkCars = () => {
-    if (RT.parkCars.done) return;
-    RT.parkCars.done = true;
+  RT.parkCars = function* () {
+    if (RT.parked.length) return;
     const stand = (q, to) => {
       const o = RT.buildCar(q[0], q[1], q[2], still);
       for (const h of [...o.tails, ...o.heads]) h.visible = false;
@@ -1835,21 +1915,33 @@
       });
       to.add(o.g);
       to.updateMatrixWorld(true);
-      return o.g;
+      RT.warm && RT.warm(o.g);
+      return o;
     };
     for (const f of F) {
       const o = f.obj;
       if (!o) continue;
-      if (o.userData.cars) for (const q of o.userData.cars) stand(q, o);
+      const park = q => {
+        const c = stand(q, o);
+        RT.parked.push({ o: c, on: () => f.on });
+        RT.casts(c.far, { geo: c.dark, on: () => f.on && f.obj.visible && c.g.visible });
+        return c.g;
+      };
+      if (o.userData.cars)
+        for (const q of o.userData.cars) {
+          park(q);
+          yield;
+        }
       const L = o.userData.lot;
       if (L)
         for (const q of LOTS)
           if (q[0] === L.id) {
             const y = e => plainH(L.d + 9 + e, 13.6) - roadY(L.d),
-              c = stand([q[1], q[2], q[3], 13.6, -9, -0.06, (y(1.4) + y(-1.4)) / 2], o);
+              c = park([q[1], q[2], q[3], 13.6, -9, -0.06, (y(1.4) + y(-1.4)) / 2]);
             c.rotation.set(Math.atan2(y(1.4) - y(-1.4), 2.8), -0.06, 0, 'YXZ');
             c.updateMatrix();
             c.updateMatrixWorld(true);
+            yield;
           }
     }
   };

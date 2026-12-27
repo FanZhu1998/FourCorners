@@ -78,24 +78,16 @@ vec3 rtCabin(vec3 d,float ro){ vec3 l=mat3(uCarI)*d; vec3 room=mix(vec3(.035,.02
           'attribute vec3 aK; attribute float aV,aS; varying vec3 vK,vLp,vPp,vPn; varying float vV,vS; uniform mat4 uCarI;',
         vmain: 'vK=aK; vV=aV; vS=aS; vPp=position; vPn=normal; vLp=(uCarI*modelMatrix*vec4(position,1.)).xyz;',
         fpars: RT.RAIN + '\n' + RT.ENV + '\n' + RT.STUFF + '\n' + PARS,
-        fcolor: MADE(wheel),
+        fcolor:
+          'gOwn=0.;' +
+          MADE(
+            wheel
+          ) /* here the windows say where the sun gets in, not the car's own shadow. Trees and cliffs still count */,
         fnormal: 'normal=normalize(normal+gBn);',
         flight: LIGHT,
         around: 'rtSheen(rtCabin(reflect(vd,wn),gRo))',
         fend: END
       });
-    const old =
-      m.onBeforeCompile; /* the car's own roof is in the coarse shadow picture too. Here the windows say where the sun gets in, so only look for shade more than 5 m away: trees and cliffs */
-    m.onBeforeCompile = sh => {
-      old(sh);
-      sh.fragmentShader = sh.fragmentShader.replace(
-        '#include <lights_fragment_begin>',
-        T.ShaderChunk.lights_fragment_begin.replace(
-          'directionalLightShadow.shadowBias',
-          '(directionalLightShadow.shadowBias-.0095)'
-        )
-      );
-    };
     return (made[key] = m);
   };
 
@@ -243,6 +235,7 @@ vec3 rtCabin(vec3 d,float ro){ vec3 l=mat3(uCarI)*d; vec3 room=mix(vec3(.035,.02
         const o = new T.Mesh(q, m);
         o.receiveShadow = true;
         o.frustumCulled = false;
+        o.renderOrder = -7;
         to.add(o);
         return o;
       };

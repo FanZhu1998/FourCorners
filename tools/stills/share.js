@@ -17,6 +17,7 @@ const OUT = path.join(__dirname, '..', 'out', 'stills');
 
   /* the scene: the start screen's own view of Monument Valley, with a train that has just passed the car */
   await page.evaluate(async () => {
+    RT.pace.finest();
     START.go(2, true);
     await new Promise(r => setTimeout(r, 50));
     await RTgame.goState(2);
