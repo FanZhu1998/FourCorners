@@ -98,7 +98,7 @@ npx playwright install chromium
 npm test
 ```
 
-The first part plays make-believe phones, from strong to hopeless, and checks that each one ends up with an even picture. The second takes a trip on a phone-sized screen with the game's own buttons: it starts in each state, meets trains going both ways, pulls over, saves a postcard, changes cars and reloads the page. On the way it checks that nothing pops up beside the road. It draws without a graphics card, so it takes a few minutes.
+The first part plays make-believe phones, from strong to hopeless, and checks that each one ends up with an even picture. The second takes a trip on a phone-sized screen with the game's own buttons: it starts in each state, meets trains going both ways, pulls over, saves a postcard, changes cars and reloads the page. On the way it checks that nothing pops up beside the road and that reflections stay where they belong. It draws without a graphics card, so it takes a few minutes.
 
 ## Credits
 

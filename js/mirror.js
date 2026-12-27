@@ -26,59 +26,88 @@
       }
     return w * dark;
   };
-  /* the shaders are told about one stretch at a time: the one you are on, or the next */
+  /* The shaders know the two stretches closest to you, before or behind, so that the road never turns wet or dry in sight */
+  const far = [0, 0];
   RT.stepWet = d => {
     dark = ss(0.35, 0.85, RT.light.night);
-    let best = null,
-      gap = 1e9;
-    for (const q of WET) {
-      const x = mod(d - q[0], LOOP),
-        L = q[1] - q[0],
-        g = x < L + 200 ? 0 : LOOP - x;
-      if (g < gap) {
-        gap = g;
-        best = [d - x + (x < L + 200 ? 0 : LOOP), L, q[2]];
+    const V = U.uWet.value;
+    far[0] = far[1] = 2600;
+    V[0].w = V[1].w = 0;
+    for (const [a, b, k] of WET) {
+      const from = a + LOOP * Math.round((d - (a + b) / 2) / LOOP),
+        to = from + b - a,
+        g = Math.max(0, from - d, (d - to) * 2) /* what comes counts more than what is over */,
+        i = far.findIndex(f => g < f);
+      if (i < 0) continue;
+      if (i === 0) {
+        far[1] = far[0];
+        V[1].copy(V[0]);
       }
+      far[i] = g;
+      V[i].set(from, to, RAMP, k * dark);
     }
-    U.uWet.value.set(best[0], best[0] + best[1], RAMP, gap < 2600 ? best[2] * dark : 0);
     RT.wetHere = RT.wetAt(d);
   };
 
   /* ---------- the second picture ---------- */
   Object.assign(U, {
-    uWet: { value: new T.Vector4(0, 1, 1, 0) },
+    uWet: {
+      value: [new T.Vector4(0, 1, 1, 0), new T.Vector4(0, 1, 1, 0)]
+    } /* from, to, how long it takes to get wet, how wet */,
     tMir: { value: null },
-    uMir: { value: new T.Matrix4() },
+    uMir: { value: new T.Matrix4() } /* from a place, seen from the eye, to where it is in the second picture */,
     uMirK: {
-      value: new T.Vector4(0, 0, 0, 0)
-    } /* a dot across, a dot down, how many halvings, how much the road shows of it */
+      value: new T.Vector4(1, 1, 0, 0)
+    } /* how much of the second picture the whole view would take, across and down; how many halvings finer it is than 500 dots; how much the road shows of it */
   });
   /* how wet the road is at this place: 0 dry to 1 */
-  RT.RAIN = `uniform vec4 uWet; float rtWet(float z){ return uWet.w<=0.?0.:uWet.w*rtSs(uWet.x,uWet.x+uWet.z,-z)*rtSs(uWet.y,uWet.y-uWet.z,-z); }`;
+  RT.RAIN = `uniform vec4 uWet[2]; float rtWetIn(vec4 w,float z){ return w.w<=0.?0.:w.w*rtSs(w.x,w.x+w.z,-z)*rtSs(w.y,w.y-w.z,-z); } float rtWet(float z){ return max(rtWetIn(uWet[0],z),rtWetIn(uWet[1],z)); }`;
   RT.MIRROR = `uniform mediump sampler2D tMir; uniform mat4 uMir; uniform vec4 uMirK;
-/* what a wet surface shows at this spot. bump shifts the picture, blur smears it, much more up and down than sideways, as on real asphalt */
-vec3 rtMirror(vec3 p,vec2 bump,float blur){ vec4 q=uMir*vec4(p,1.); vec2 u=q.xy/q.w+bump; float l=blur*uMirK.z; vec3 c=textureLod(tMir,u,l).rgb; if(blur>.02){ float s=blur*.055; c=c*.34+textureLod(tMir,u+vec2(0.,s*.5),l+.3).rgb*.24+textureLod(tMir,u-vec2(0.,s*.45),l+.3).rgb*.18+textureLod(tMir,u+vec2(0.,s*1.3),l+.8).rgb*.15+textureLod(tMir,u-vec2(0.,s),l+.8).rgb*.09; } return c; }`;
+/* what a wet surface shows at this spot, p metres from the eye. bump shifts the picture, blur smears it, much more up and down than sideways, as on real asphalt */
+vec3 rtMirror(vec3 p,vec2 bump,float blur){ vec4 q=uMir*vec4(p,1.); vec2 u=q.xy/q.w+bump*uMirK.xy; float l=max(0.,blur*6.+min(1.,blur*8.)*uMirK.z); vec3 c=textureLod(tMir,u,l).rgb; if(blur>.02){ float s=blur*.055*uMirK.y; c=c*.34+textureLod(tMir,u+vec2(0.,s*.5),l+.3).rgb*.24+textureLod(tMir,u-vec2(0.,s*.45),l+.3).rgb*.18+textureLod(tMir,u+vec2(0.,s*1.3),l+.8).rgb*.15+textureLod(tMir,u-vec2(0.,s),l+.8).rgb*.09; } return min(c,vec3(9.)); }`;
 
   /* Everything that can mirror. see(cam, P, N) says how much it matters right now (0 not at all) and puts a point of its surface and which way it faces into P and N.
      show(k) lets the picture through, 0 to 1; own() lists its meshes; lip is how far past the surface things still count, in metres.
-     rim(line) hands over the edges of the surface as lines of points: only the part of the picture inside them gets drawn */
+     rim(point) goes once around the edge of the surface: only the part of the view inside gets drawn, and soft more on every side, for ripples and blur.
+     fine: dots for each dot of the world picture; from: the lowest level of effects (fx.js) that has it */
   const list = [];
-  const M = (RT.mirror = { add: o => list.push(Object.assign({ k: 0 }, o)), rt: null, now: null, list });
+  const M = (RT.mirror = {
+    add: o =>
+      list.push(
+        Object.assign(
+          { k: 0, s: 0, step: 0, P: new T.Vector3(), N: new T.Vector3(), lip: 0, fine: 0.72, soft: 0.05, from: 0 },
+          o
+        )
+      ),
+    rt: null,
+    now: null,
+    list
+  });
   /* small things close to the ground are left out of the second picture: nobody misses them, and it saves half the work */
   RT.unseen = o => {
     o.layers.set(1);
     return o;
   };
 
+  /* Once around a strip beside or along the road: up its left side and down its right. steps: metres ahead of the camera; left, right: metres right of the middle */
+  const along = (M.along = (steps, cam, f, left, right) => {
+    for (const e of steps) f(e - cam.position.z, left);
+    for (let i = steps.length - 1; i >= 0; i--) f(steps[i] - cam.position.z, right);
+  });
+  const STEPS = [-420, -200, -100, -50, -25, -12, -6, -3, -1, 1, 3, 6, 12, 25, 50, 80, 120, 180, 260, 420],
+    HOOD = 6; /* metres ahead of the driver that the bonnet hides */
+
   /* the road itself, taken as flat around the car */
   M.add({
     name: 'road',
     lip: -0.25,
+    fine: 0.4 /* wet asphalt is never a clear mirror */,
+    soft: 0.11,
+    from: 2,
     see: (cam, P, N) => {
-      if (RT.fx.level < 2) return 0;
       const c = RT.car,
         d = c.d + (seated() ? 15 : 5),
-        w = Math.max(RT.wetAt(d - 12), RT.wetAt(d + 40), RT.wetAt(d + 130) * 0.9);
+        w = Math.max(RT.wetAt(d - 12), RT.wetAt(d + 40), RT.wetAt(d + 130), RT.wetAt(d + 260));
       if (w < 0.02) return 0;
       const th = roadT(d),
         s = (roadY(d + 14) - roadY(d - 10)) / 24,
@@ -89,130 +118,151 @@ vec3 rtMirror(vec3 p,vec2 bump,float blur){ vec4 q=uMir*vec4(p,1.); vec2 u=q.xy/
         .cross(V.set(Math.sin(th), s, -Math.cos(th)))
         .normalize();
       if (N.y < 0) N.negate();
-      return V.subVectors(cam.position, P).dot(N) > 0.3 ? 0.9 : 0;
+      /* a camera that is almost down on the road sees nothing of it any more */
+      return 0.9 * ss(0.15, 0.5, V.subVectors(cam.position, P).dot(N));
     },
     show: k => (U.uMirK.value.w = k),
-    rim: (line, cam) => {
-      const d0 = -cam.position.z,
-        w = U.uWet.value,
-        /* from the driver's seat of a phone held upright, the bonnet hides the nearest few metres */
-        hid = seated() && cam.aspect < 0.8 ? 5 : 0;
-      for (const u of [-6.4, 6.4]) {
-        const l = [];
-        for (const e of STEPS) {
-          const d = d0 + e;
-          if (d > w.x - 5 && d < w.y + 5 && Math.abs(e) > hid)
-            l.push([RT.worldX(d, u), roadY(d) - roadBank(d) * u, -d]);
-        }
-        line(l);
-      }
+    rim: (point, cam) => {
+      const wet = d => U.uWet.value.some(w => w.w > 0 && d > w.x - 5 && d < w.y + 5),
+        S = RT.camState,
+        /* a phone held upright shows nothing nearer than that from the driver's seat, as long as you look ahead */
+        from = seated() && cam.aspect < 0.8 && Math.abs(S.look || 0) + Math.abs(S.lookP || 0) < 0.05 ? HOOD : -1e9;
+      along(
+        STEPS,
+        cam,
+        (d, u) => {
+          if (d + cam.position.z >= from && wet(d)) point(RT.worldX(d, u), roadY(d) - roadBank(d) * u, -d);
+        },
+        -6.4,
+        6.4
+      );
     }
   });
-  const STEPS = [-420, -200, -100, -50, -25, -12, -6, -3, -1, 1, 3, 6, 12, 25, 50, 80, 120, 180, 260, 420];
-
-  const P = new T.Vector3(),
-    N = new T.Vector3(),
-    BP = new T.Vector3(),
-    BN = new T.Vector3(),
-    V = new T.Vector3(),
+  const V = new T.Vector3(),
     CP = new T.Vector3(),
     LA = new T.Vector3(),
     TG = new T.Vector3(),
     RM = new T.Matrix4(),
+    MV = new T.Matrix4(),
     PL = new T.Plane(),
     CL = new T.Vector4(),
     Q = new T.Vector4(),
     size = new T.Vector2(),
-    v = new T.PerspectiveCamera();
-  /* the part of the picture that a surface can show, as a box from 0 to 1 */
+    haze = new T.Color(),
+    keep = new T.Color(),
+    v = new T.PerspectiveCamera() /* looks at the world from under the surface */,
+    at = new T.Vector3(1e9, 0, 0); /* where the camera was last */
+  /* The part of the view that a surface can show, as a box from 0 to 1: its outline is cut off at the edges of the view, one after the other */
   const box = { x0: 0, y0: 0, x1: 1, y1: 1 },
-    G = new T.Vector4(),
-    H = new T.Vector4();
-  const inside = (cur, cam) => {
-    if (!cur.rim) {
-      box.x0 = box.y0 = 0;
-      box.x1 = box.y1 = 1;
-      return true;
-    }
-    box.x0 = box.y0 = 9;
-    box.x1 = box.y1 = -9;
-    const mark = q => {
-      box.x0 = Math.min(box.x0, q.x / q.w);
-      box.x1 = Math.max(box.x1, q.x / q.w);
-      box.y0 = Math.min(box.y0, q.y / q.w);
-      box.y1 = Math.max(box.y1, q.y / q.w);
-    };
-    const E = 0.25;
-    cur.rim(l => {
-      l.forEach((p, i) => {
-        H.set(p[0], p[1], p[2], 1).applyMatrix4(U.uMir.value);
-        if (H.w > E) mark(H);
-        /* a line that passes the eye is cut off just in front of it */
-        if (i && H.w > E !== G.w > E) mark(G.lerp(H, (E - G.w) / (H.w - G.w)));
-        G.copy(H);
-      });
-    }, cam);
-    const m = 0.07;
-    box.x0 = Math.max(0, box.x0 - m);
-    box.y0 = Math.max(0, box.y0 - m);
-    box.x1 = Math.min(1, box.x1 + m);
-    box.y1 = Math.min(1, box.y1 + m);
-    return box.x1 > box.x0 && box.y1 > box.y0;
+    all = new T.Matrix4(); /* from a place in the world to where it is in the view from below */
+  let shape = new Float64Array(3 * 256),
+    next = new Float64Array(3 * 256),
+    n = 0;
+  const point = (x, y, z) => {
+    const e = all.elements;
+    for (let i = 0; i < 4; i++) if (i !== 2) shape[n++] = e[i] * x + e[i + 4] * y + e[i + 8] * z + e[i + 12];
   };
-  let last = 0,
-    was = null,
-    turn = false;
-  RT.renderMirror = (R, sc, cam) => {
+  /* keeps the side where a x + b y + c w + d is above zero */
+  const cut = (a, b, c, d) => {
+    let m = 0;
+    for (let i = 0, j = n - 3; i < n; j = i, i += 3) {
+      const s = a * shape[j] + b * shape[j + 1] + c * shape[j + 2] + d,
+        t = a * shape[i] + b * shape[i + 1] + c * shape[i + 2] + d;
+      if (s > 0 !== t > 0)
+        for (let k = 0; k < 3; k++) next[m++] = shape[j + k] + ((shape[i + k] - shape[j + k]) * s) / (s - t);
+      if (t > 0) for (let k = 0; k < 3; k++) next[m++] = shape[i + k];
+    }
+    n = m;
+    [shape, next] = [next, shape];
+  };
+  const inside = (cur, cam) => {
+    const m = cur.soft,
+      o = m / 2; /* a little of what lies outside the view is needed too */
+    box.x0 = box.y0 = -o;
+    box.x1 = box.y1 = 1 + o;
+    if (!cur.rim) return true;
+    n = 0;
+    cur.rim(point, cam);
+    cut(0, 0, 1, -0.25); /* what lies ahead */
+    cut(1, 0, o, 0);
+    cut(-1, 0, 1 + o, 0);
+    cut(0, 1, o, 0);
+    cut(0, -1, 1 + o, 0);
+    if (!n) return false;
+    let x0 = 9,
+      x1 = -9,
+      y0 = 9,
+      y1 = -9;
+    for (let i = 0; i < n; i += 3) {
+      const x = shape[i] / shape[i + 2],
+        y = shape[i + 1] / shape[i + 2];
+      x0 = Math.min(x0, x);
+      x1 = Math.max(x1, x);
+      y0 = Math.min(y0, y);
+      y1 = Math.max(y1, y);
+    }
+    box.x0 = Math.max(-o, x0 - m);
+    box.x1 = Math.min(1 + o, x1 + m);
+    box.y0 = Math.max(-o, y0 - m);
+    box.y1 = Math.min(1 + o, y1 + m);
+    return true;
+  };
+
+  let last = 0;
+  /* Once in every frame, just before the world itself. (Every second frame is not enough: the reflection then jumps back and forth between two places.)
+     still: a picture for keeps, so whatever is about to fade in is there at once */
+  RT.renderMirror = (R, sc, cam, still) => {
+    const t = performance.now(),
+      dt = (t - last) / 1000,
+      jump = still || dt > 0.4 || at.distanceToSquared(cam.position) > 900;
+    last = t;
+    at.copy(cam.position);
     let best = null,
       top = 0;
     for (const m of list) {
-      const s = m.see(cam, P, N);
-      m.s = s;
-      if (s > top) {
-        top = s;
+      m.s = m.see(cam, m.P, m.N);
+      if (m.s > top && RT.fx.level >= m.from) {
+        top = m.s;
         best = m;
-        BP.copy(P);
-        BN.copy(N);
       }
     }
-    /* one surface at a time: the old one lets go before the next takes over */
-    const t = performance.now(),
-      dt = (t - last) / 1000;
-    last = t;
+    /* one surface at a time: the old one lets go before the next takes over, and none of them comes or goes from one frame to the next */
     let cur = M.now;
-    if (cur !== best) {
-      if (cur && dt < 0.4 && cur.s > 0) {
-        cur.k = Math.max(0, cur.k - dt * 3);
-        if (cur.k <= 0) cur = null;
-        else {
-          cur.see(cam, BP, BN);
-          top = cur.s;
-        }
-      } else {
-        if (cur) cur.k = 0;
-        cur = null;
-      }
-      if (!cur && best) {
-        cur = best;
-        cur.k = dt < 0.4 && M.now ? 0 : 1;
-        cur.see(cam, BP, BN);
-      }
-    } else if (cur) cur.k = Math.min(1, dt < 0.4 ? cur.k + dt * 2.5 : 1);
+    if (cur && cur !== best && (jump || !cur.s || (cur.k -= dt * 3) <= 0)) {
+      cur.k = 0;
+      cur = null;
+    }
+    if (!cur) cur = best;
+    if (cur && cur === best) cur.k = jump ? 1 : Math.min(1, cur.k + dt * 2.5);
     M.now = cur;
     for (const m of list) m.show(m === cur ? m.k * Math.min(1, m.s) : 0);
     if (!cur) return false;
-    /* At sixty pictures a second every second one is enough for the mirror. What is on it stays where it belongs, because it keeps the view it was drawn from */
-    if (cur === was && M.rt && dt < 0.025 && (turn = !turn)) return true;
-    was = cur;
 
-    R.getDrawingBufferSize(size);
-    size.multiplyScalar(RT.fx.k);
-    const f = Math.max(
-        [0.3, 0.36, 0.36, 0.52][RT.fx.level] * Math.min(1, 1500 / Math.max(size.x, size.y)),
-        Math.min(1, 180 / Math.min(size.x, size.y)) /* or a lake falls apart into squares */
-      ),
-      w = Math.max(64, Math.round(size.x * f)),
-      h = Math.max(64, Math.round(size.y * f));
+    /* the camera under the surface */
+    const { P, N } = cur;
+    CP.setFromMatrixPosition(cam.matrixWorld);
+    RM.extractRotation(cam.matrixWorld);
+    v.position.subVectors(P, CP).reflect(N).negate().add(P);
+    LA.set(0, 0, -1).applyMatrix4(RM).add(CP);
+    TG.subVectors(P, LA).reflect(N).negate().add(P);
+    v.up.set(0, 1, 0).applyMatrix4(RM).reflect(N);
+    v.lookAt(TG);
+    v.near = cam.near;
+    v.far = cam.far;
+    v.updateMatrixWorld();
+    v.projectionMatrix.copy(cam.projectionMatrix);
+    all
+      .set(0.5, 0, 0, 0.5, 0, 0.5, 0, 0.5, 0, 0, 0.5, 0.5, 0, 0, 0, 1)
+      .multiply(v.projectionMatrix)
+      .multiply(v.matrixWorldInverse);
+    if (!inside(cur, cam)) return false;
+
+    /* the picture to draw into: big enough for any part of the view, but not for all of it at its finest */
+    R.getDrawingBufferSize(size).multiplyScalar(RT.fx.k);
+    const short = Math.min(size.x, size.y),
+      q = [0.7, 0.8, 0.9, 1][RT.fx.level] * Math.min(1, 1600 / Math.max(size.x, size.y)),
+      w = Math.ceil(Math.max(size.x * q * 0.64, Math.min(size.x, 200))),
+      h = Math.ceil(Math.max(size.y * q * 0.42, Math.min(size.y, 200)));
     if (!M.rt || M.rt.width !== w || M.rt.height !== h) {
       if (M.rt) M.rt.dispose();
       M.rt = new T.WebGLRenderTarget(w, h, {
@@ -220,40 +270,37 @@ vec3 rtMirror(vec3 p,vec2 bump,float blur){ vec4 q=uMir*vec4(p,1.); vec2 u=q.xy/
         generateMipmaps: true,
         minFilter: T.LinearMipmapLinearFilter,
         magFilter: T.LinearFilter,
-        stencilBuffer: false
+        stencilBuffer: false,
+        samples: RT.fx.smooth(4) /* several looks at each dot, or the edges of leaves and cliffs flicker */
       });
-      U.uMirK.value.set(1 / w, 1 / h, Math.log2(Math.max(w, h)) - 3, U.uMirK.value.w);
     }
-    U.tMir.value = M.rt.texture;
-    CP.setFromMatrixPosition(cam.matrixWorld);
-    RM.extractRotation(cam.matrixWorld);
-    v.position.subVectors(BP, CP).reflect(BN).negate().add(BP);
-    LA.set(0, 0, -1).applyMatrix4(RM).add(CP);
-    TG.subVectors(BP, LA).reflect(BN).negate().add(BP);
-    v.up.set(0, 1, 0).applyMatrix4(RM).reflect(BN);
-    v.lookAt(TG);
-    v.near = cam.near;
-    v.far = cam.far;
-    v.updateMatrixWorld();
-    v.projectionMatrix.copy(cam.projectionMatrix);
+    /* The smaller the part of the view that is needed, the finer it can be, down to steps of a sixth. Within a step every dot keeps its place in the view, so that what stands still does not shimmer */
+    const full = Math.max(cur.fine * q, Math.min(1, 180 / short)) /* or a lake falls apart into squares */,
+      fit = Math.min((w - 2) / (box.x1 - box.x0) / size.x, (h - 2) / (box.y1 - box.y0) / size.y),
+      over = Math.max(0, 4 * Math.log2(full / fit));
+    if (over > cur.step || over < cur.step - 1.2) cur.step = Math.ceil(over);
+    const fine = full * 2 ** (-cur.step / 4),
+      W = size.x * fine /* dots across the whole view, and down */,
+      Y = size.y * fine,
+      x = Math.floor(box.x0 * W),
+      y = Math.floor(box.y0 * Y),
+      a = Math.min(w, Math.ceil(box.x1 * W) - x),
+      b = Math.min(h, Math.ceil(box.y1 * Y) - y),
+      e = v.projectionMatrix.elements;
+    M.rt.viewport.set(0, 0, a, b);
+    M.part = (a * b) / (w * h);
+    for (let i = 0; i < 16; i += 4) {
+      e[i] = (e[i] * W + (W - 2 * x - a) * e[i + 3]) / a;
+      e[i + 1] = (e[i + 1] * Y + (Y - 2 * y - b) * e[i + 3]) / b;
+    }
     U.uMir.value
-      .set(0.5, 0, 0, 0.5, 0, 0.5, 0, 0.5, 0, 0, 0.5, 0.5, 0, 0, 0, 1)
-      .multiply(v.projectionMatrix)
-      .multiply(v.matrixWorldInverse);
-    if (!inside(cur, cam)) return false;
-    {
-      const x = Math.floor(box.x0 * w),
-        y = Math.floor(box.y0 * h);
-      M.rt.scissor.set(x, y, Math.ceil(box.x1 * w) - x, Math.ceil(box.y1 * h) - y);
-      M.rt.scissorTest = true;
-    }
-    M.part = (box.x1 - box.x0) * (box.y1 - box.y0);
+      .set(W / w, 0, 0, -x / w, 0, Y / h, 0, -y / h, 0, 0, 1, 0, 0, 0, 0, 1)
+      .multiply(all)
+      .multiply(MV.makeTranslation(CP.x, CP.y, CP.z));
+    U.uMirK.value.set(W / w, Y / h, Math.log2(Math.max(W, Y) / 500), U.uMirK.value.w);
     /* leave out whatever lies below the surface */
-    PL.setFromNormalAndCoplanarPoint(BN, P.copy(BP).addScaledVector(BN, cur.lip || 0)).applyMatrix4(
-      v.matrixWorldInverse
-    );
+    PL.setFromNormalAndCoplanarPoint(N, V.copy(P).addScaledVector(N, cur.lip)).applyMatrix4(v.matrixWorldInverse);
     CL.set(PL.normal.x, PL.normal.y, PL.normal.z, PL.constant);
-    const e = v.projectionMatrix.elements;
     Q.set((Math.sign(CL.x) + e[8]) / e[0], (Math.sign(CL.y) + e[9]) / e[5], -1, (1 + e[10]) / e[14]);
     CL.multiplyScalar(2 / CL.dot(Q));
     e[2] = CL.x;
@@ -269,12 +316,25 @@ vec3 rtMirror(vec3 p,vec2 bump,float blur){ vec4 q=uMir*vec4(p,1.); vec2 u=q.xy/
     if (me && me.g.visible && seated()) off.push(me.g);
     for (const o of off) o.visible = false;
     const tree = RT.forest.uK,
-      old = R.getRenderTarget();
+      old = R.getRenderTarget(),
+      auto = R.autoClear,
+      alpha = R.getClearAlpha(),
+      f = U.uHor.value,
+      g = U.uMid.value;
+    R.getClearColor(keep);
     tree.value = 0;
+    U.tMir.value = null;
     R.setRenderTarget(M.rt);
+    /* nothing from the last frame stays: what a blurred look finds beside the part that is drawn is plain haze */
+    R.setClearColor(haze.setRGB((f.x + g.x) / 2, (f.y + g.y) / 2, (f.z + g.z) / 2), 1);
     R.clear();
+    R.autoClear = false;
     R.render(sc, v);
+    RT.fx.settle(M.rt);
+    R.autoClear = auto;
     R.setRenderTarget(old);
+    R.setClearColor(keep, alpha);
+    U.tMir.value = M.rt.texture;
     tree.value = 1;
     for (const o of off) o.visible = true;
     return true;

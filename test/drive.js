@@ -1,6 +1,6 @@
 /* drive.js: a trip on a phone-sized screen, pressing the game's own buttons. It starts in each state, sits in the driver's
    seat, meets trains, pulls over, saves a postcard, changes cars, then comes back after a reload.
-   usage: npm test   (about six minutes without a graphics card). Pictures of the trip land in test/out. */
+   usage: npm test   (about eight minutes without a graphics card). Pictures of the trip land in test/out. */
 'use strict';
 const fs = require('fs');
 const path = require('path');
@@ -139,6 +139,61 @@ const OUT = path.join(__dirname, 'out');
       jump = Math.max(jump, share);
     }
     check(`nothing pops up while you drive: ${(jump * 100).toFixed(2)} % of the picture at most`, jump < 0.006);
+
+    /* Does the reflection keep up? The clock is told that sixty pictures a second are drawn. Each of them is compared with the same moment drawn once more after a pause, when nothing can be left over from the last one */
+    let late = 0;
+    for (const [d, hour, name] of [
+      [2620, 8.4, 'lake'],
+      [11300, 10, 'river'],
+      [22300, 22, 'road']
+    ]) {
+      await page.evaluate(
+        ([d, hour]) => {
+          RT.placeCar(d, 24.6);
+          RT.camState.snap = true;
+          RTgame.save.hold = hour;
+        },
+        [d, hour]
+      );
+      await until(name => RT.mirror.now && RT.mirror.now.name === name && RT.mirror.now.k === 1, name);
+      await until(() => !RT.updatePlants(RT.car.d, 0) && !RT.updateGround(RT.car.d, 0));
+      await until(hour => Math.abs(RT.light.hour - hour) < 0.01, hour);
+      await frames(2);
+      const share = await get(() => {
+        const gl = document.getElementById('view').getContext('webgl2'),
+          w = gl.drawingBufferWidth,
+          h = gl.drawingBufferHeight,
+          shadows = RT.stepShade,
+          look = () => {
+            RTgame.draw();
+            const a = new Uint8Array(w * h * 4);
+            gl.readPixels(0, 0, w, h, gl.RGBA, gl.UNSIGNED_BYTE, a);
+            return a;
+          };
+        let t = performance.now(),
+          most = 0;
+        performance.now = () => t;
+        RT.stepShade = () => {};
+        for (let i = 0; i < 5; i++) {
+          t += 1000 / 60;
+          RT.stepCar(1 / 60);
+          RT.stepCam(RTgame.cam, 1 / 60, innerWidth / innerHeight);
+          const a = look();
+          t += 1000;
+          const b = look();
+          let n = 0;
+          for (let i = 0; i < a.length; i += 4)
+            if (Math.max(Math.abs(a[i] - b[i]), Math.abs(a[i + 1] - b[i + 1]), Math.abs(a[i + 2] - b[i + 2])) > 8) n++;
+          most = Math.max(most, (n * 4) / a.length);
+        }
+        RT.stepShade = shadows;
+        delete performance.now;
+        return most;
+      });
+      late = Math.max(late, share);
+    }
+    await get(() => (RTgame.save.hold = null));
+    check(`reflections stay where they belong: ${(late * 100).toFixed(2)} % of the picture at most`, late < 0.0003);
 
     await tap('#bEyes');
     await until(() => RT.car.view === 1 && RT.seatReady());

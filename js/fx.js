@@ -128,11 +128,11 @@
   };
   FX.LOOK = LOOK;
   /* how many looks at each dot this phone can average for smooth edges, up to the number asked for */
-  const smooth = want => {
+  const smooth = (FX.smooth = want => {
     const gl = R.getContext(),
       can = gl.getInternalformatParameter(gl.RENDERBUFFER, FX.hdr ? gl.RGBA16F : gl.RGBA8, gl.SAMPLES);
     return Math.max(0, ...Array.from(can || []).filter(n => n <= want));
-  };
+  });
   /* Before the game counts on it: does this phone keep light that is brighter than white, and can it tell how far away things are?
      Draws one square three times as bright as white at a known distance, and looks at what comes back. Without the distance there is no light in the air */
   const trial = () => {
@@ -398,16 +398,16 @@
   };
 
   /* The world is drawn with several looks at each dot, and those have been averaged by now. Phones paint a picture tile by tile, and unless told that nobody needs the single looks any more, they write all of them out to memory: more than 50 megabytes a frame */
-  const settle = () => {
-    if (!main.samples) return;
+  const settle = (FX.settle = t => {
+    if (!t.samples) return;
     const gl = R.getContext(),
-      p = R.properties.get(main);
-    p.__ignoreDepthValues = !main.depthTexture;
+      p = R.properties.get(t);
+    p.__ignoreDepthValues = !t.depthTexture;
     if (!p.__webglMultisampledFramebuffer) return;
     R.state.bindFramebuffer(gl.READ_FRAMEBUFFER, p.__webglMultisampledFramebuffer);
     gl.invalidateFramebuffer(gl.READ_FRAMEBUFFER, [gl.COLOR_ATTACHMENT0, gl.DEPTH_ATTACHMENT]);
     R.state.bindFramebuffer(gl.READ_FRAMEBUFFER, null);
-  };
+  });
 
   /* ---------- what the air and the look are like here and now ---------- */
   const now = {
@@ -501,7 +501,7 @@
     view.layers.enable(1); /* small things that mirrors leave out (mirror.js) */
     R.setRenderTarget(main);
     R.render(world, view);
-    settle();
+    settle(main);
     R.autoClear = false;
     const L = RT.light,
       night = U.uNight.value,

@@ -148,7 +148,7 @@
         U
       ),
       vertexShader:
-        'varying vec3 vFogW; attribute float aS; varying float vS; void main(){ vS=aS; vec4 mv=viewMatrix*modelMatrix*vec4(position,1.); vFogW=mv.xyz*mat3(viewMatrix); gl_Position=projectionMatrix*mv; }',
+        'varying vec3 vFogW; attribute float aS; varying float vS; void main(){ vS=aS; vec4 mv=modelViewMatrix*vec4(position,1.); vFogW=mv.xyz*mat3(viewMatrix); gl_Position=projectionMatrix*mv; }',
       fragmentShader:
         ATMOS +
         RT.MIRROR +
@@ -157,7 +157,7 @@
     vec3 a=texture2D(uNoise,wp.xz*.041+uFlow*uTime*.011).rgb-.5,b=texture2D(uNoise,wp.xz*.17-uFlow.yx*uTime*.017).rgb-.5,c=texture2D(uNoise,wp.xz*.53+uFlow*uTime*.05).rgb-.5;
     float fine=rtSs(220.,20.,d); vec2 n=(a.rg+b.gb*.8+c.rb*.5*fine)*uAmp; vec3 N=normalize(vec3(n.x,1.,n.y)); vec3 R=reflect(V,N); R.y=abs(R.y)+.01; R=normalize(R); vec3 sk=rtSky(R);
     if(uWall.w>0.&&uMix<.999){ float sd=abs(R.x)/max(length(R.xz),.001), ht=uWall.w*(.42+.58*sd), wl=(1.-smoothstep(ht-.24,ht+.16,R.y+(texture2D(uNoise,wp.xz*vec2(.62,.10)+vec2(0.,uTime*.09)).g-.5)*.55*rtSs(420.,20.,d)))*(.26+.34*sd); float st=texture2D(uNoise,vec2(R.y*1.9+a.r*.2,.37)).r; vec3 lit=mix(vec3(.34,.30,.44),vec3(1.12,.98,.84),clamp(.30+.70*max(uSun.y,0.)+.35*max(-uSun.x*sign(R.x),0.),0.,1.))*(1.-.80*uNight); sk=mix(sk,uWall.rgb*lit*(.66+.60*st),wl*.94); }
-    if(uMix>.001) sk=mix(sk,rtMirror(wp,n*.10*vec2(.5,1.),clamp(uAmp*2.4-.13,0.,.2)),uMix);
+    if(uMix>.001) sk=mix(sk,rtMirror(vFogW,n*.10*vec2(.5,1.),clamp(uAmp*2.4-.13,0.,.2)),uMix);
     float nv=clamp(dot(-V,N),0.,1.),f=mix(uLow,1.,pow(1.-nv,2.8)); vec3 ov=uMid*.55+uHor*.45;
     #ifdef SHORE /* full of silt and algae, this river keeps its green under any sky */
       ov=mix(vec3(dot(ov,vec3(.3,.6,.1))),ov,.3);
@@ -225,27 +225,29 @@
       return ss(900, 620, far);
     },
     show: k => (lakeMat.uniforms.uMix.value = k),
-    rim: line => {
-      const l = [];
-      for (let i = 0; i <= 24; i++) {
-        const a = (i / 24) * TAU;
-        l.push([
-          lake.position.x + Math.cos(a) * lake.scale.x,
-          lake.position.y,
-          lake.position.z + Math.sin(a) * lake.scale.z
-        ]);
+    /* the shore, which bends along with the road. The sheet of water itself reaches farther, under the ground */
+    rim: point => {
+      const { u, ru, rd } = RT.LAKE,
+        { y, z } = lake.position;
+      for (let i = 0; i < 24; i++) {
+        const a = (i / 24) * TAU,
+          d = Math.sin(a) * rd * 1.13 - z;
+        point(worldX(d, u + Math.cos(a) * ru * 1.13), y, -d);
       }
-      line(l);
     }
   });
   /* the river runs downhill beside the road, so its mirror leans with it */
+  const REACH = [
+    -900, -400, -200, -100, -50, -25, -10, 0, 10, 25, 50, 100, 200, 300, 400, 550, 700, 900, 1100, 1350, 1600
+  ];
   RT.mirror.add({
     name: 'river',
+    from: 2,
     own: () => rivers,
     see: (cam, P, N) => {
       const d = RT.car.d,
         q = m(d);
-      if (RT.fx.level < 2 || q < 8380 || q > 13160) return 0;
+      if (q < 8380 || q > 13160) return 0;
       const e = d + 45,
         s = (roadY(e + 60) - roadY(e - 60)) / 120,
         th = roadT(e);
@@ -254,23 +256,15 @@
       return cam.position.y > P.y + 1 ? 0.7 * ss(8380, 8480, q) * ss(13160, 13060, q) : 0;
     },
     show: k => (riverMat.uniforms.uMix.value = k > 0 ? Math.min(1, k / 0.7) : 0),
-    rim: (line, cam) => {
-      for (const u of [-14, -88]) {
-        const l = [];
-        for (const e of [-900, -400, -200, -100, -50, -25, -10, 0, 10, 25, 50, 100, 200, 400, 700, 1100, 1600]) {
-          const d = -cam.position.z + e;
-          l.push([worldX(d, u), roadY(d) - 5, -d]);
-        }
-        line(l);
-      }
-    }
+    rim: (point, cam) => RT.mirror.along(REACH, cam, (d, u) => point(worldX(d, u), roadY(d) - 5, -d), -14, -88)
   });
   RT.mirror.add({
     name: 'gorge',
+    from: 2,
     own: () => [bend],
     see: (cam, P, N) => {
       const v = RT.camState.vista;
-      if (RT.fx.level < 2 || !bend || !bend.parent || !v || v.stop.id !== 'horseshoe') return 0;
+      if (!bend || !bend.parent || !v || v.stop.id !== 'horseshoe') return 0;
       P.setFromMatrixPosition(bend.matrixWorld);
       N.set(0, 1, 0);
       return 0.95;

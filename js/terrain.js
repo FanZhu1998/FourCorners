@@ -917,7 +917,7 @@ varying vec4 vR; uniform highp sampler2DArray uGA,uGN; uniform sampler2D uRD; ve
     float dry=(1.-gEd)*(1.-gDamp); outgoingLight+=(uGlow*pow(max(dot(rf,uSun),0.),22.)*.34*g4*g2+rtHaze(rf)*g4*g4*.09)*dry;
     /* the film of water on top shows the world upside down: clear in the pools, broken up by the stones where it is only damp */
     if(gDamp>.01){ float D=length(vFogW); vec3 wn=inverseTransformDirection(normal,viewMatrix)-up; vec2 bump=vec2(dot(wn,normalize(vec3(-vd.z,0.,vd.x))),0.); vec3 rp=texture2D(uNoise,vR.xy*.33+uTime*.02).rgb-.5; bump+=rp.xy*.012*gPool;
-      float bl=mix(mix(.62,.40,g4),.03,gPool); vec3 sk=rtSky(normalize(vec3(rf.x,abs(rf.y)+.03,rf.z))); if(uMirK.w>.001) sk=mix(sk,rtMirror(vFogW+cameraPosition,(bump*.10+vec2(0.,dot(wn,vd)*-.22))*rtSs(140.,10.,D),bl),uMirK.w);
+      float bl=mix(mix(.62,.40,g4),.03,gPool); vec3 sk=rtSky(normalize(vec3(rf.x,abs(rf.y)+.03,rf.z))); if(uMirK.w>.001) sk=mix(sk,rtMirror(vFogW,(bump*.10+vec2(0.,dot(wn,vd)*-.22))*rtSs(140.,10.,D),bl),uMirK.w);
       float fr=(.022+.978*g4*gz)*mix(.82,1.,gPool)*mix(.62,1.,max(gPool,g4)); outgoingLight=outgoingLight*(1.-fr*gDamp)+sk*sk*fr*gDamp*1.12; } }`
   });
 

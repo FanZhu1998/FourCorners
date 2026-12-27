@@ -589,7 +589,7 @@
     RT.fx.set(3);
     R.setPixelRatio(Math.min(3, Math.max(PR, pw / W, ph / H)));
     R.setSize(W, H, false);
-    draw();
+    draw(true);
     const src = $('view'),
       c = document.createElement('canvas');
     c.width = w;
@@ -1164,8 +1164,8 @@
     const ms = RT.pace.room;
     RT.updatePlants(d, ms) || RT.updateGround(d, ms) || RT.runJobs(ms);
   };
-  const draw = () => {
-    RT.renderMirror(R, scene, cam);
+  const draw = still => {
+    RT.renderMirror(R, scene, cam, still);
     RT.fx.render(scene, cam);
   };
   const frame = now => {
@@ -1238,7 +1238,8 @@
     RT.pace.tick(raw);
     saveT += dt;
     if (mode === 'drive' || mode === 'vista') {
-      save.d = c.d % (RT.LOOP * 1000);
+      /* the next visit starts in the first lap again: only small numbers are exact, and with large ones things tremble */
+      save.d = c.d % RT.LOOP;
       save.miles += c.v * dt;
       c.miles = save.miles;
     }
